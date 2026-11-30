@@ -27,29 +27,22 @@ pub(crate) fn gen_retransmit_time(
         return None;
     }
 
-    let rt = if rt == Duration::new(0, 0) {
-        Duration::from_millis(
-            (irt.as_millis() / 1000 * rand::random_range(900..1100))
-                .try_into()
-                .unwrap_or(u64::MAX),
-        )
+    let rt = if rt.is_zero() {
+        randomized_duration(irt, 900)
     } else {
-        Duration::from_millis(
-            (rt.as_millis() / 1000 * rand::random_range(1900..2100))
-                .try_into()
-                .unwrap_or(u64::MAX),
-        )
+        randomized_duration(rt, 1900)
     };
 
-    if mrt != Duration::new(0, 0) && rt > mrt {
-        Some(Duration::from_millis(
-            (mrt.as_millis() / 1000 * rand::random_range(900..1100))
-                .try_into()
-                .unwrap_or(u64::MAX),
-        ))
+    if !mrt.is_zero() && rt > mrt {
+        Some(randomized_duration(mrt, 900))
     } else {
         Some(rt)
     }
+}
+
+fn randomized_duration(duration: Duration, min_factor: u32) -> Duration {
+    duration.saturating_mul(rand::random_range(min_factor..min_factor + 200))
+        / 1000
 }
 
 impl DhcpV6Client {
@@ -73,5 +66,36 @@ impl DhcpV6Client {
             lease.valid_time_sec.into(),
         ))?);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_retransmit_backoff_preserves_subsecond_timeout() {
+        let previous = Duration::from_millis(909);
+
+        let next = gen_retransmit_time(
+            Instant::now(),
+            1,
+            previous,
+            Duration::from_secs(1),
+            Duration::from_secs(30),
+            10,
+            Duration::ZERO,
+        )
+        .unwrap();
+
+        assert!(
+            next >= Duration::from_millis(1727),
+            "next timeout {next:?} collapsed instead of backing off from \
+             {previous:?}"
+        );
+        assert!(
+            next < Duration::from_millis(1908),
+            "next timeout {next:?} exceeded the randomized backoff range"
+        );
     }
 }
