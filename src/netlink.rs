@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
-use futures::stream::TryStreamExt;
+use futures_util::stream::TryStreamExt;
 use rtnetlink::packet_route::{address::AddressAttribute, link::LinkAttribute};
 
 use crate::{DhcpError, ErrorKind};
