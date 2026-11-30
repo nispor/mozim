@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use super::{
-    msg::{DhcpV4Message, DhcpV4MessageType},
-    DhcpV4Socket, DhcpV4State,
+    msg::DhcpV4Message, socket::DhcpV4Reply, DhcpV4Socket, DhcpV4State,
 };
 use crate::{DhcpError, DhcpV4Client};
 
@@ -27,8 +26,8 @@ impl DhcpV4Client {
                 }
                 Err(_) => {
                     log::info!(
-                        "Timeout({}s) on waiting DHCP server DHCPACK reply \
-                         for DHCPREQUEST, retrying",
+                        "Timeout({}s) on waiting DHCP server DHCPACK/DHCPNAK \
+                         reply for DHCPREQUEST, retrying",
                         max_wait_time.as_secs(),
                     );
                     self.retry_count += 1;
@@ -67,16 +66,17 @@ impl DhcpV4Client {
             .send(&dhcp_msg.to_eth_packet_broadcast()?)
             .await?;
 
-        log::debug!("Waiting DHCP server reply with DHCPACK");
+        log::debug!("Waiting DHCP server reply with DHCPACK or DHCPNAK");
         // Make sure we wait all reply from DHCP server instead of
         // failing on first DHCP invalid reply
         loop {
-            match raw_socket
-                .recv_dhcp_lease(DhcpV4MessageType::Ack, xid)
-                .await
-            {
-                Ok(Some(l)) => {
-                    self.done(l)?;
+            match raw_socket.recv_dhcp_reply(xid).await {
+                Ok(Some(DhcpV4Reply::Ack(l))) => {
+                    self.done(*l)?;
+                    return Ok(());
+                }
+                Ok(Some(DhcpV4Reply::Nak)) => {
+                    self.restart_after_nak();
                     return Ok(());
                 }
                 Ok(None) => (),

@@ -394,7 +394,34 @@ fn bind_socket_to_iface_optlen(iface_name_cstr: &CString) -> libc::socklen_t {
 
 #[cfg(test)]
 mod test {
+    use std::future::Future;
+
     use super::*;
+    use crate::DhcpV4Option;
+
+    struct MockDhcpV4Socket {
+        packet: Vec<u8>,
+    }
+
+    impl DhcpV4Socket for MockDhcpV4Socket {
+        fn recv(
+            &self,
+        ) -> impl Future<Output = Result<Vec<u8>, DhcpError>> + Send {
+            let packet = self.packet.clone();
+            async move { Ok(packet) }
+        }
+
+        fn send(
+            &self,
+            _buffer: &[u8],
+        ) -> impl Future<Output = Result<(), DhcpError>> + Send {
+            async { Ok(()) }
+        }
+
+        fn is_raw(&self) -> bool {
+            false
+        }
+    }
 
     #[test]
     fn test_bind_socket_to_iface_optlen_is_interface_name_length() {
@@ -404,5 +431,23 @@ mod test {
             let iface_name_cstr = CString::new(iface_name).unwrap();
             assert_eq!(bind_socket_to_iface_optlen(&iface_name_cstr), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_recognizes_nak() {
+        let xid = 0x1234_5678;
+        let mut msg = DhcpV4Message {
+            xid,
+            ..Default::default()
+        };
+        msg.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        let socket = MockDhcpV4Socket {
+            packet: msg.to_dhcp_packet().unwrap(),
+        };
+
+        let reply = socket.recv_dhcp_reply(xid).await.unwrap();
+
+        assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
     }
 }

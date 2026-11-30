@@ -112,14 +112,7 @@ impl DhcpV4Client {
                     return Ok(());
                 }
                 Ok(Some(DhcpV4Reply::Nak)) => {
-                    log::info!(
-                        "Cached lease rejected by DHCP server (DHCPNAK), \
-                         requesting a new lease"
-                    );
-                    self.lease = None;
-                    self.retry_count = 0;
-                    self.init_mode = InitMode::Discover;
-                    self.state = DhcpV4State::InitReboot;
+                    self.restart_after_nak();
                     return Ok(());
                 }
                 Ok(None) => (),
