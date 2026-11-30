@@ -1,9 +1,3 @@
-- DHCPv4 client never recognizes DHCPNAK. `recv_dhcp_lease()`
-  (`src/dhcpv4/socket.rs`) only compares the reply against one
-  `expected` message type, so a NACK during Request/Renew/Rebind
-  is dropped like any other mismatched packet instead of
-  restarting configuration immediately, as RFC 2131 section 4.4.5
-  requires.
 - DHCPv6 retransmission backoff collapses due to integer
   truncation. `gen_retransmit_time()` (`src/dhcpv6/time.rs`)
   computes `duration.as_millis() / 1000` before multiplying by

@@ -258,6 +258,17 @@ impl DhcpV4Client {
         self.error = None;
     }
 
+    /// RFC 2131 section 4.4.5: a DHCPNAK invalidates the client's
+    /// remembered address and restarts configuration from INIT.
+    pub(crate) fn restart_after_nak(&mut self) {
+        log::info!(
+            "DHCP server rejected the request with DHCPNAK, restarting from \
+             INIT"
+        );
+        self.clean_up();
+        self.retry_count = 0;
+    }
+
     pub fn done(&mut self, lease: DhcpV4Lease) -> Result<(), DhcpError> {
         lease.validate()?;
         self.set_lease_timer(&lease)?;
@@ -376,6 +387,47 @@ mod test {
         assert!(cli.trans_start_time.is_none());
         assert_eq!(cli.discovery_secs, None);
         assert_eq!(cli.trans_elapsed_secs(), 0);
+    }
+
+    #[test]
+    fn test_restart_after_nak_resets_request_state() {
+        for state in [
+            DhcpV4State::Selecting,
+            DhcpV4State::Renewing,
+            DhcpV4State::Rebinding,
+        ] {
+            let mut cli = DhcpV4Client {
+                lease: Some(DhcpV4Lease::default()),
+                pending_lease: Some(DhcpV4Lease::default()),
+                state,
+                retry_count: 3,
+                t1_timer: Some(
+                    DhcpTimer::new(Duration::from_secs(30)).unwrap(),
+                ),
+                t2_timer: Some(
+                    DhcpTimer::new(Duration::from_secs(60)).unwrap(),
+                ),
+                lease_timer: Some(
+                    DhcpTimer::new(Duration::from_secs(120)).unwrap(),
+                ),
+                trans_start_time: Some(Instant::now()),
+                discovery_secs: Some(7),
+                ..Default::default()
+            };
+
+            cli.restart_after_nak();
+
+            assert_eq!(cli.state, DhcpV4State::InitReboot);
+            assert_eq!(cli.init_mode, InitMode::Discover);
+            assert_eq!(cli.retry_count, 0);
+            assert!(cli.lease.is_none());
+            assert!(cli.pending_lease.is_none());
+            assert!(cli.t1_timer.is_none());
+            assert!(cli.t2_timer.is_none());
+            assert!(cli.lease_timer.is_none());
+            assert!(cli.trans_start_time.is_none());
+            assert!(cli.discovery_secs.is_none());
+        }
     }
 
     #[test]

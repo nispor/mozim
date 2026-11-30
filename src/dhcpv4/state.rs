@@ -14,11 +14,14 @@ pub enum DhcpV4State {
     /// lease (RFC 2131 INIT-REBOOT)
     #[default]
     InitReboot,
-    /// Sending broadcast DHCPREQUEST to server and waiting DHCPACK
+    /// Sending broadcast DHCPREQUEST to server and waiting for DHCPACK or
+    /// DHCPNAK
     Selecting,
-    /// T1 expired, sending unicast DHCPREQUEST and waiting DHCPACK
+    /// T1 expired, sending unicast DHCPREQUEST and waiting for DHCPACK or
+    /// DHCPNAK
     Renewing,
-    /// T2 expired, sending broadcast DHCPREQUEST and waiting DHCPACK
+    /// T2 expired, sending broadcast DHCPREQUEST and waiting for DHCPACK or
+    /// DHCPNAK
     Rebinding,
 }
 
