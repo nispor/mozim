@@ -411,8 +411,17 @@ impl DhcpV4Message {
         lease: &DhcpV4Lease,
         secs: u16,
     ) -> Self {
-        let mut ret = Self::new_request(xid, config, lease, secs);
+        // RFC 2131 section 4.3.2: DHCPREQUEST messages sent while RENEWING
+        // or REBINDING identify the lease solely with `ciaddr`. Both the
+        // server identifier and requested IP address options must be absent.
+        let mut ret = Self::new(xid, config);
+        ret.secs = secs;
         ret.ciaddr = lease.yiaddr;
+        ret.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Request));
+        ret.options.insert(DhcpV4Option::ParameterRequestList(
+            config.request_opts.to_vec(),
+        ));
         ret
     }
 
@@ -739,6 +748,50 @@ mod test {
             msg.options.get(DhcpV4OptionCode::ServerIdentifier),
             Some(&DhcpV4Option::ServerIdentifier(fallback_lease.siaddr))
         );
+    }
+
+    #[test]
+    fn test_renew_rebind_msg_has_only_ciaddr_lease_identity() {
+        let mut config = DhcpV4Config::new("eth1");
+        config
+            .set_iface_mac_raw(&[0x02, 0x00, 0x00, 0x00, 0x00, 0x01])
+            .unwrap()
+            .use_mac_as_client_id();
+
+        let mut opts = DhcpV4Options::new();
+        opts.insert(DhcpV4Option::IpAddressLeaseTime(100));
+        opts.insert(DhcpV4Option::ServerIdentifier(Ipv4Addr::new(
+            192, 0, 2, 1,
+        )));
+        let lease = DhcpV4Lease::new_from_msg(&DhcpV4Message {
+            yiaddr: Ipv4Addr::new(192, 0, 2, 115),
+            options: opts,
+            ..Default::default()
+        })
+        .unwrap();
+
+        for msg in [
+            DhcpV4Message::new_renew(0x20260918, &config, &lease, 7),
+            DhcpV4Message::new_rebind(0x20260918, &config, &lease, 8),
+        ] {
+            let msg =
+                DhcpV4Message::parse(&msg.to_dhcp_packet().unwrap()).unwrap();
+            assert_eq!(msg.ciaddr, lease.yiaddr);
+            assert!(msg
+                .options
+                .get(DhcpV4OptionCode::ServerIdentifier)
+                .is_none());
+            assert!(msg
+                .options
+                .get(DhcpV4OptionCode::RequestedIpAddress)
+                .is_none());
+            assert_eq!(
+                msg.options.get(DhcpV4OptionCode::ParameterRequestList),
+                Some(&DhcpV4Option::ParameterRequestList(
+                    config.request_opts.to_vec()
+                ))
+            );
+        }
     }
 
     #[test]
