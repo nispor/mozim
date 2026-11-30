@@ -294,35 +294,15 @@ impl DhcpV4Option {
                     "Invalid DHCPv4 option for broadcast address(28)",
                 )?)
             }
-            DhcpV4OptionCode::DomainNameServer => Self::DomainNameServer({
-                let mut ret = Vec::new();
-                for _ in 0..(len / 4_usize) {
-                    ret.push(opt_buf.get_ipv4().context(
-                        "Invalid DHCPv4 option for domain name server(6)",
-                    )?);
-                }
-                ret
-            }),
-            DhcpV4OptionCode::Router => Self::Router({
-                let mut ret = Vec::new();
-                for _ in 0..(len / 4_usize) {
-                    ret.push(
-                        opt_buf
-                            .get_ipv4()
-                            .context("Invalid DHCPv4 option for router(3)")?,
-                    );
-                }
-                ret
-            }),
-            DhcpV4OptionCode::NtpServers => Self::NtpServers({
-                let mut ret = Vec::new();
-                for _ in 0..(len / 4_usize) {
-                    ret.push(opt_buf.get_ipv4().context(
-                        "Invalid DHCPv4 option for NTP servers(42)",
-                    )?);
-                }
-                ret
-            }),
+            DhcpV4OptionCode::DomainNameServer => Self::DomainNameServer(
+                parse_ipv4_list("domain name server", 6, data)?,
+            ),
+            DhcpV4OptionCode::Router => {
+                Self::Router(parse_ipv4_list("router", 3, data)?)
+            }
+            DhcpV4OptionCode::NtpServers => {
+                Self::NtpServers(parse_ipv4_list("NTP servers", 42, data)?)
+            }
             DhcpV4OptionCode::DomainName => Self::DomainName(
                 opt_buf
                     .get_string_with_null(len)
@@ -437,6 +417,27 @@ impl DhcpV4Option {
             }
         }
     }
+}
+
+fn parse_ipv4_list(
+    name: &str,
+    code: u8,
+    data: &[u8],
+) -> Result<Vec<Ipv4Addr>, DhcpError> {
+    if data.len() < 4 || data.len() % 4 != 0 {
+        return Err(DhcpError::new(
+            ErrorKind::InvalidDhcpMessage,
+            format!(
+                "Invalid DHCPv4 option for {name}({code}) length {}, should \
+                 be a non-zero multiple of 4",
+                data.len()
+            ),
+        ));
+    }
+    Ok(data
+        .chunks_exact(4)
+        .map(|addr| Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]))
+        .collect())
 }
 
 impl Ord for DhcpV4OptionCode {
@@ -945,20 +946,15 @@ mod test {
     }
 
     #[test]
-    fn test_parse_dns_server_option_length_is_boundary() {
+    fn test_parse_dns_server_option_rejects_partial_address() {
         // DHCPv4 option 6(domain name server) claims 6 bytes of data but
         // only 4 of them form an IPv4 address. The trailing 2 bytes
-        // should be dropped instead of being parsed as the header of
-        // the following option.
+        // make the option invalid, while the following option must still
+        // be parsed.
         let opts = parse_options(&[
             6, 6, 8, 8, 8, 8, 1, 1, 12, 4, b'h', b'o', b's', b't',
         ]);
-        assert_eq!(
-            opts.get(DhcpV4OptionCode::DomainNameServer),
-            Some(&DhcpV4Option::DomainNameServer(vec![Ipv4Addr::new(
-                8, 8, 8, 8
-            )]))
-        );
+        assert!(opts.get(DhcpV4OptionCode::DomainNameServer).is_none());
         assert_eq!(
             opts.get(DhcpV4OptionCode::HostName),
             Some(&DhcpV4Option::HostName("host".to_string()))
@@ -993,25 +989,42 @@ mod test {
     }
 
     #[test]
-    fn test_parse_router_option_length_is_boundary() {
+    fn test_parse_router_option_rejects_partial_address() {
         // Router(3) claims 9 bytes of data, only 2 IPv4 addresses are
-        // complete. The trailing single byte should be dropped instead
-        // of being parsed as the header of the following option.
+        // complete. The trailing single byte makes the option invalid,
+        // while the following option must still be parsed.
         let opts = parse_options(&[
             3, 9, 192, 0, 2, 1, 192, 0, 2, 2, 0xff, 12, 4, b'h', b'o', b's',
             b't',
         ]);
-        assert_eq!(
-            opts.get(DhcpV4OptionCode::Router),
-            Some(&DhcpV4Option::Router(vec![
-                Ipv4Addr::new(192, 0, 2, 1),
-                Ipv4Addr::new(192, 0, 2, 2),
-            ]))
-        );
+        assert!(opts.get(DhcpV4OptionCode::Router).is_none());
         assert_eq!(
             opts.get(DhcpV4OptionCode::HostName),
             Some(&DhcpV4Option::HostName("host".to_string()))
         );
+    }
+
+    #[test]
+    fn test_parse_address_lists_reject_invalid_length() {
+        for code in [3u8, 6, 42] {
+            for len in [0usize, 1, 2, 3, 5, 6, 7] {
+                let mut raw = vec![code, len as u8];
+                raw.extend(vec![192u8; len]);
+                raw.extend_from_slice(&[12, 4, b'h', b'o', b's', b't']);
+
+                let opts = parse_options(&raw);
+
+                assert!(
+                    opts.get(code.into()).is_none(),
+                    "option {code} with length {len} should be rejected"
+                );
+                assert_eq!(
+                    opts.get(DhcpV4OptionCode::HostName),
+                    Some(&DhcpV4Option::HostName("host".to_string())),
+                    "option {code} with length {len} desynchronized parsing"
+                );
+            }
+        }
     }
 
     #[test]
