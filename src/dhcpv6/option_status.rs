@@ -36,6 +36,19 @@ impl DhcpV6OptionStatus {
             .get_u16_be()
             .context("Invalid DHCPv6 option len")?
             .into();
+        // RFC 8415 section 21.13: option-len is 2 + length of the
+        // status-message field, so it can never be smaller than 2.
+        // Reject such options explicitly instead of underflowing on
+        // `len - 2` below.
+        if len < 2 {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                format!(
+                    "Invalid DHCPv6 option OPTION_STATUS_CODE length {len}, \
+                     should be at least 2"
+                ),
+            ));
+        }
         let raw = buf
             .get_bytes(len)
             .context("Invalid DHCPv6 option OPTION_STATUS_CODE")?;
@@ -161,5 +174,14 @@ mod test {
 
         assert_eq!(buf.data.as_slice(), raw);
         Ok(())
+    }
+
+    #[test]
+    fn parse_status_too_short_is_rejected() {
+        for len in [0usize, 1] {
+            let mut raw = vec![0x00, 0x0d, 0x00, len as u8];
+            raw.extend(vec![0u8; len]);
+            assert!(DhcpV6Option::parse(&mut Buffer::new(&raw)).is_err());
+        }
     }
 }
