@@ -88,6 +88,15 @@ impl DhcpV6Client {
         // interface index and link-local address manually, in which case
         // `need_resolve()` is false.
         config.get_duid_or_init();
+        // RFC 8415 section 11.1: a 2-byte type code followed by 1 to 128
+        // octets of identifier, for 3 to 130 bytes total.
+        let duid_len = config.duid.to_bytes().len();
+        if !(3..=130).contains(&duid_len) {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidArgument,
+                format!("DHCPv6 DUID length {duid_len} must be 3 to 130 bytes"),
+            ));
+        }
 
         let mut lease = lease;
         if let Some(cached_lease) = lease.as_mut() {
@@ -408,7 +417,7 @@ mod test {
     };
 
     use super::*;
-    use crate::DhcpV6IaType;
+    use crate::{DhcpV6Duid, DhcpV6IaType};
 
     async fn test_client() -> DhcpV6Client {
         let mut config =
@@ -641,6 +650,33 @@ mod test {
         );
         assert!(cli.t1_timer.is_none());
         assert!(cli.t2_timer.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_validates_configured_duid_length() {
+        for (duid, should_pass) in [
+            (DhcpV6Duid::Raw(vec![1]), false),
+            (DhcpV6Duid::Raw(vec![0, 2]), false),
+            (DhcpV6Duid::Raw(vec![0, 2, 0]), true),
+            (DhcpV6Duid::Raw(vec![0; 130]), true),
+            (DhcpV6Duid::Raw(vec![0; 131]), false),
+        ] {
+            let mut config =
+                DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+            config
+                .set_iface_index(1)
+                .set_link_local_ip(Ipv6Addr::LOCALHOST)
+                .set_duid(duid);
+
+            let result = DhcpV6Client::init(config, None).await;
+
+            if should_pass {
+                result.unwrap();
+            } else {
+                let err = result.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::InvalidArgument);
+            }
+        }
     }
 
     #[tokio::test]
