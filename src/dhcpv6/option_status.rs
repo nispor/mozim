@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::{
+    cmp::Ordering,
+    hash::{Hash, Hasher},
+};
+
 use crate::{
     Buffer, BufferMut, DhcpError, DhcpV6OptionCode, ErrorContext, ErrorKind,
 };
@@ -83,7 +88,7 @@ const STATUS_CODE_NOT_ON_LINK: u16 = 4;
 const STATUS_CODE_USE_MULTICAST: u16 = 5;
 const STATUS_CODE_NO_PREFIX_AVAIL: u16 = 6;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy)]
 pub enum DhcpV6OptionStatusCode {
     Success,
     UnspecFail,
@@ -93,6 +98,32 @@ pub enum DhcpV6OptionStatusCode {
     UseMulticast,
     NoPrefixAvail,
     Other(u16),
+}
+
+impl PartialEq for DhcpV6OptionStatusCode {
+    fn eq(&self, other: &Self) -> bool {
+        u16::from(*self) == u16::from(*other)
+    }
+}
+
+impl Eq for DhcpV6OptionStatusCode {}
+
+impl Hash for DhcpV6OptionStatusCode {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        u16::from(*self).hash(state);
+    }
+}
+
+impl Ord for DhcpV6OptionStatusCode {
+    fn cmp(&self, other: &Self) -> Ordering {
+        u16::from(*self).cmp(&u16::from(*other))
+    }
+}
+
+impl PartialOrd for DhcpV6OptionStatusCode {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl std::fmt::Display for DhcpV6OptionStatusCode {
@@ -148,6 +179,24 @@ impl From<u16> for DhcpV6OptionStatusCode {
 mod test {
     use super::*;
     use crate::DhcpV6Option;
+
+    #[test]
+    fn status_code_other_uses_numeric_identity() {
+        assert_eq!(
+            DhcpV6OptionStatusCode::Success,
+            DhcpV6OptionStatusCode::Other(0)
+        );
+        assert_eq!(
+            DhcpV6OptionStatusCode::Success
+                .cmp(&DhcpV6OptionStatusCode::Other(0)),
+            Ordering::Equal
+        );
+
+        let mut codes = std::collections::HashMap::new();
+        codes.insert(DhcpV6OptionStatusCode::Success, ());
+        codes.insert(DhcpV6OptionStatusCode::Other(0), ());
+        assert_eq!(codes.len(), 1);
+    }
 
     #[test]
     fn parse_status_no_addr_avail() -> Result<(), DhcpError> {
