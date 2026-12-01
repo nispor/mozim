@@ -517,11 +517,8 @@ mod test {
             async move { Ok(packet) }
         }
 
-        fn send(
-            &self,
-            _buffer: &[u8],
-        ) -> impl Future<Output = Result<(), DhcpError>> + Send {
-            async { Ok(()) }
+        async fn send(&self, _buffer: &[u8]) -> Result<(), DhcpError> {
+            Ok(())
         }
 
         fn is_raw(&self) -> bool {
