@@ -86,14 +86,12 @@ impl DhcpV6OptionIaNa {
                     ret.address = Some(v);
                 }
                 _ => {
-                    return Err(DhcpError::new(
-                        ErrorKind::InvalidDhcpMessage,
-                        format!(
-                            "Expecting OPTION_IAADDR or OPTION_STATUS_CODE in \
-                             OPTION_IA_NA option field, but got {}",
-                            opt.code()
-                        ),
-                    ));
+                    // RFC 8415 section 16: unknown options must be
+                    // ignored, not treated as a fatal error.
+                    log::debug!(
+                        "Ignoring unsupported option {} in OPTION_IA_NA",
+                        opt.code()
+                    );
                 }
             }
         }
@@ -177,14 +175,10 @@ impl DhcpV6OptionIaTa {
                 DhcpV6Option::StatusCode(v) => ret.status = Some(v),
                 DhcpV6Option::IAAddr(v) => ret.address = Some(v),
                 _ => {
-                    return Err(DhcpError::new(
-                        ErrorKind::InvalidDhcpMessage,
-                        format!(
-                            "Expecting OPTION_IAADDR or OPTION_STATUS_CODE in \
-                             OPTION_IA_TA option field, but got {}",
-                            opt.code()
-                        ),
-                    ));
+                    log::debug!(
+                        "Ignoring unsupported option {} in OPTION_IA_TA",
+                        opt.code()
+                    );
                 }
             }
         }
@@ -292,14 +286,10 @@ impl DhcpV6OptionIaPd {
                 DhcpV6Option::StatusCode(v) => ret.status = Some(v),
                 DhcpV6Option::IAPrefix(v) => ret.prefix = Some(v),
                 _ => {
-                    return Err(DhcpError::new(
-                        ErrorKind::InvalidDhcpMessage,
-                        format!(
-                            "Expecting OPTION_IAPREFIX or OPTION_STATUS_CODE \
-                             in OPTION_IA_PD option field, but got {}",
-                            opt.code()
-                        ),
-                    ));
+                    log::debug!(
+                        "Ignoring unsupported option {} in OPTION_IA_PD",
+                        opt.code()
+                    );
                 }
             }
         }
@@ -402,11 +392,20 @@ impl DhcpV6OptionIaAddr {
                 .get_u32_be()
                 .context("Invalid DHCPv6 option OPTION_IAADDR valid time")?,
             status: {
-                if buf.is_empty() {
-                    None
-                } else {
-                    Some(DhcpV6OptionStatus::parse(&mut buf)?)
+                let mut status = None;
+                while !buf.is_empty() {
+                    match DhcpV6Option::parse(&mut buf)? {
+                        DhcpV6Option::StatusCode(v) => status = Some(v),
+                        opt => {
+                            log::debug!(
+                                "Ignoring unsupported option {} in \
+                                 OPTION_IAADDR",
+                                opt.code()
+                            );
+                        }
+                    }
                 }
+                status
             },
         })
     }
@@ -512,11 +511,20 @@ impl DhcpV6OptionIaPrefix {
                 .get_ipv6()
                 .context("Invalid DHCPv6 option OPTION_IAPREFIX address")?,
             status: {
-                if buf.is_empty() {
-                    None
-                } else {
-                    Some(DhcpV6OptionStatus::parse(&mut buf)?)
+                let mut status = None;
+                while !buf.is_empty() {
+                    match DhcpV6Option::parse(&mut buf)? {
+                        DhcpV6Option::StatusCode(v) => status = Some(v),
+                        opt => {
+                            log::debug!(
+                                "Ignoring unsupported option {} in \
+                                 OPTION_IAPREFIX",
+                                opt.code()
+                            );
+                        }
+                    }
                 }
+                status
             },
         })
     }
@@ -653,6 +661,90 @@ mod test {
 
         assert_eq!(buf.data.as_slice(), raw);
 
+        Ok(())
+    }
+
+    fn ia_with_unknown_suboption(
+        code: DhcpV6OptionCode,
+        t1: u32,
+        t2: u32,
+        suboption: DhcpV6Option,
+    ) -> Vec<u8> {
+        let mut sub = BufferMut::new();
+        suboption.emit(&mut sub);
+        DhcpV6Option::Unknown(crate::DhcpV6OptionUnknown {
+            code: 0x1234,
+            raw: vec![0xaa, 0xbb],
+        })
+        .emit(&mut sub);
+
+        let mut raw = BufferMut::new();
+        raw.write_u16_be(code.into());
+        raw.write_u16_be((12 + sub.data.len()) as u16);
+        raw.write_u32_be(1);
+        raw.write_u32_be(t1);
+        raw.write_u32_be(t2);
+        raw.write_bytes(&sub.data);
+        raw.data
+    }
+
+    #[test]
+    fn parse_iana_ignores_unknown_suboption() -> Result<(), DhcpError> {
+        // RFC 8415 section 16: unknown options must be ignored.  A
+        // vendor-specific sub-option inside IA_NA must not cause the
+        // whole address binding to be discarded.
+        let addr = DhcpV6OptionIaAddr::new(
+            Ipv6Addr::new(0x2001, 0xdb8, 0xa, 0, 0, 0, 0, 0x99),
+            120,
+            240,
+        );
+        let raw = ia_with_unknown_suboption(
+            DhcpV6OptionCode::IANA,
+            60,
+            90,
+            DhcpV6Option::IAAddr(addr.clone()),
+        );
+
+        let opt = DhcpV6Option::parse(&mut Buffer::new(&raw))?;
+
+        match opt {
+            DhcpV6Option::IANA(ia) => {
+                assert_eq!(ia.address, Some(addr));
+                assert_eq!(ia.iaid, 1);
+                assert_eq!(ia.t1_sec, 60);
+                assert_eq!(ia.t2_sec, 90);
+            }
+            other => panic!("unexpected option: {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parse_iapd_ignores_unknown_suboption() -> Result<(), DhcpError> {
+        let prefix = DhcpV6OptionIaPrefix::new(
+            Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0),
+            56,
+            120,
+            240,
+        );
+        let raw = ia_with_unknown_suboption(
+            DhcpV6OptionCode::IAPD,
+            60,
+            90,
+            DhcpV6Option::IAPrefix(prefix.clone()),
+        );
+
+        let opt = DhcpV6Option::parse(&mut Buffer::new(&raw))?;
+
+        match opt {
+            DhcpV6Option::IAPD(ia) => {
+                assert_eq!(ia.prefix, Some(prefix));
+                assert_eq!(ia.iaid, 1);
+                assert_eq!(ia.t1_sec, 60);
+                assert_eq!(ia.t2_sec, 90);
+            }
+            other => panic!("unexpected option: {other:?}"),
+        }
         Ok(())
     }
 }
