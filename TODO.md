@@ -17,7 +17,7 @@
 
 ## DHCPv6
 
-- [ ] Retransmit DHCPv6 Release messages and wait for a Reply, as
+- [x] Retransmit DHCPv6 Release messages and wait for a Reply, as
       recommended by RFC 8415 section 18.2.7.
 - [ ] Validate a cached lease before entering Renew in
       `DhcpV6Client::init()`. RFC 8415 section 18.2.4 forbids renewing
