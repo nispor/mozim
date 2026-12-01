@@ -328,6 +328,7 @@ impl DhcpV6Client {
         self.error = None;
         self.retransmit_count = 0;
         self.retransmit_timeout = Duration::new(0, 0);
+        self.regen_xid();
     }
 
     pub fn reset_retransmit_counters(&mut self) {
@@ -384,6 +385,7 @@ impl DhcpV6Client {
             timer.wait().await?;
             self.reset_retransmit_counters();
             if self.config.mode == DhcpV6Mode::TemporaryAddresses {
+                self.regen_xid();
                 self.state = DhcpV6State::Solicit;
             } else {
                 self.state = DhcpV6State::Renew;
@@ -391,6 +393,7 @@ impl DhcpV6Client {
         } else {
             log::error!("BUG: wait_timer() got no timer: {self:?}");
             self.reset_retransmit_counters();
+            self.regen_xid();
             self.state = DhcpV6State::Solicit;
         }
         Ok(())
@@ -559,6 +562,19 @@ mod test {
     }
 
     #[tokio::test]
+    async fn test_clean_up_regenerates_xid() {
+        let mut cli = test_client().await;
+        // `regen_xid()` uses `0..0x00FF_FFFF`, so this value guarantees
+        // a visible change.
+        cli.xid = 0x00FF_FFFF;
+        let old_xid = cli.xid;
+
+        cli.clean_up();
+
+        assert_ne!(cli.xid, old_xid);
+    }
+
+    #[tokio::test]
     async fn test_clean_up_resets_timeout_timer() {
         let mut cli = test_client().await;
         cli.get_timeout_remains().unwrap();
@@ -667,5 +683,33 @@ mod test {
         cli.done(lease).unwrap();
 
         assert_eq!(cli.sol_max_rt, Duration::from_secs(120));
+    }
+
+    #[tokio::test]
+    async fn test_wait_timer_temporary_expiry_regenerates_xid() {
+        let mut cli = test_client().await;
+        cli.config.mode = DhcpV6Mode::TemporaryAddresses;
+        cli.valid_timer = Some(DhcpTimer::new(Duration::ZERO).unwrap());
+        cli.xid = 0x00FF_FFFF;
+
+        cli.wait_timer().await.unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Solicit);
+        assert_ne!(cli.xid, 0x00FF_FFFF);
+    }
+
+    #[tokio::test]
+    async fn test_rebind_expiry_regenerates_xid() {
+        let mut cli = test_client().await;
+        cli.lease = Some(cached_lease(0));
+        cli.valid_timer = Some(DhcpTimer::new(Duration::ZERO).unwrap());
+        cli.retransmit_count = 1;
+        cli.xid = 0x00FF_FFFF;
+
+        cli.rebind().await.unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Solicit);
+        assert!(cli.lease.is_none());
+        assert_ne!(cli.xid, 0x00FF_FFFF);
     }
 }

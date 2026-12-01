@@ -64,6 +64,7 @@ impl DhcpV6Client {
                      Solicit stage"
                 );
                 self.reset_retransmit_counters();
+                self.regen_xid();
                 self.lease = None;
                 self.state = DhcpV6State::Solicit;
                 return Ok(());
