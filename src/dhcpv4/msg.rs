@@ -326,11 +326,20 @@ impl DhcpV4Message {
         lease: &DhcpV4Lease,
     ) -> Result<Vec<u8>, DhcpError> {
         let dhcp_msg_buff = self.to_dhcp_packet()?;
+        // RFC 2131 section 4.1: clients MUST use the address carried in
+        // the 'server identifier' option for unicast requests to the DHCP
+        // server.  `siaddr` is the next-server address and is unrelated
+        // to the DHCP server in most deployments.
+        let dst_ip = if lease.srv_id.is_unspecified() {
+            lease.siaddr
+        } else {
+            lease.srv_id
+        };
         gen_eth_packet(
             &self.chaddr,
             &lease.srv_mac,
             &lease.yiaddr,
-            &lease.siaddr,
+            &dst_ip,
             CLIENT_PORT,
             SERVER_PORT,
             &dhcp_msg_buff,
@@ -916,5 +925,31 @@ mod test {
         let rebind = DhcpV4Message::new_rebind(0x20260918, &config, &lease, 8);
         let frame = rebind.to_eth_packet_broadcast().unwrap();
         assert_eq!(&frame[26..30], &[192, 0, 2, 115]);
+    }
+
+    #[test]
+    fn test_unicast_packet_uses_server_identifier_as_dst_ip() {
+        let mut config = DhcpV4Config::new("eth1");
+        config
+            .set_iface_mac_raw(&[0x02, 0x00, 0x00, 0x00, 0x00, 0x01])
+            .unwrap();
+        let mut opts = DhcpV4Options::new();
+        opts.insert(DhcpV4Option::IpAddressLeaseTime(100));
+        opts.insert(DhcpV4Option::ServerIdentifier(Ipv4Addr::new(
+            192, 0, 2, 1,
+        )));
+        let lease = DhcpV4Lease::new_from_msg(&DhcpV4Message {
+            yiaddr: Ipv4Addr::new(192, 0, 2, 115),
+            siaddr: Ipv4Addr::new(192, 0, 2, 2),
+            options: opts,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let msg = DhcpV4Message::new_release(0x20260918, &config, &lease);
+        let frame = msg.to_proxy_eth_packet_unicast(&lease).unwrap();
+
+        // IPv4 destination address starts at octet 30 of the frame.
+        assert_eq!(&frame[30..34], &[192, 0, 2, 1]);
     }
 }
