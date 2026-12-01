@@ -22,8 +22,8 @@ use super::{
     proiscuous::enable_promiscuous_mode,
 };
 use crate::{
-    register_owned_fd, DhcpError, DhcpV4Config, DhcpV4Lease, DhcpV4Option,
-    DhcpV4OptionCode, ErrorKind, ETH_ALEN,
+    DhcpError, DhcpV4Config, DhcpV4Lease, DhcpV4Option, DhcpV4OptionCode,
+    ETH_ALEN, ErrorKind, register_owned_fd,
 };
 
 const PACKET_HOST: u8 = 0; // a packet addressed to the local host
@@ -567,7 +567,9 @@ mod test {
     fn test_get_neighbour_mac_reports_missing_entry() {
         // 192.0.2.254 is in the TEST-NET-1 range and must not have an ARP
         // entry on the loopback interface.
-        assert!(get_neighbour_mac("lo", Ipv4Addr::new(192, 0, 2, 254)).is_err());
+        assert!(
+            get_neighbour_mac("lo", Ipv4Addr::new(192, 0, 2, 254)).is_err()
+        );
     }
 
     #[test]

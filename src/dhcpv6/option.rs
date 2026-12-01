@@ -1156,9 +1156,9 @@ mod test {
         let opt = DhcpV6Option::parse(&mut buf).expect("maximum labels");
         assert_eq!(
             opt,
-            DhcpV6Option::DomainList(
-                vec![vec!["a".to_string(); 127].join(".")]
-            )
+            DhcpV6Option::DomainList(vec![
+                vec!["a".to_string(); 127].join(".")
+            ])
         );
     }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{DhcpError, ErrorKind, ETH_ALEN};
+use crate::{DhcpError, ETH_ALEN, ErrorKind};
 
 pub(crate) const BROADCAST_MAC_ADDRESS: [u8; ETH_ALEN] = [u8::MAX; ETH_ALEN];
 

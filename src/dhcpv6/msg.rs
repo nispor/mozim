@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use super::option::DhcpV6Options;
 use crate::{
-    buffer::{Buffer, BufferMut},
     DhcpError, DhcpV6Duid, DhcpV6IaType, DhcpV6Lease, DhcpV6Option,
     DhcpV6OptionIaAddr, DhcpV6OptionIaNa, DhcpV6OptionIaPd,
     DhcpV6OptionIaPrefix, DhcpV6OptionIaTa, ErrorContext, ErrorKind,
+    buffer::{Buffer, BufferMut},
 };
 
 /// DHCPv6 Message Type

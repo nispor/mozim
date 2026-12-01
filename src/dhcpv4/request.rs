@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::{
-    msg::DhcpV4Message, socket::DhcpV4Reply, DhcpV4Socket, DhcpV4State,
+    DhcpV4Socket, DhcpV4State, msg::DhcpV4Message, socket::DhcpV4Reply,
 };
 use crate::{DhcpError, DhcpV4Client};
 

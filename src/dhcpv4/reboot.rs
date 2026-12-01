@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    socket::DhcpV4Reply, DhcpV4Message, DhcpV4Socket, DhcpV4State, InitMode,
+    DhcpV4Message, DhcpV4Socket, DhcpV4State, InitMode, socket::DhcpV4Reply,
 };
 use crate::{DhcpError, DhcpV4Client};
 

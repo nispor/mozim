@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use super::{
+    DhcpV6Config, DhcpV6State,
     msg::{DhcpV6Message, DhcpV6MessageType},
     time::gen_retransmit_time,
-    DhcpV6Config, DhcpV6State,
 };
 use crate::{
     DhcpError, DhcpV6Client, DhcpV6Mode, DhcpV6Option, DhcpV6OptionIaNa,

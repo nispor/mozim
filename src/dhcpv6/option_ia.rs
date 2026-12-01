@@ -3,9 +3,9 @@
 use std::net::Ipv6Addr;
 
 use crate::{
-    buffer::{Buffer, BufferMut},
     DhcpError, DhcpV6Option, DhcpV6OptionCode, DhcpV6OptionStatus,
     ErrorContext, ErrorKind,
+    buffer::{Buffer, BufferMut},
 };
 
 #[derive(Debug, Default, PartialEq, Eq, Clone)]

@@ -18,13 +18,13 @@ use std::{
 use nix::errno::Errno;
 #[cfg(feature = "netlink")]
 use nix::sys::socket::{
-    recv, socket, AddressFamily, MsgFlags, SockFlag, SockProtocol, SockType,
+    AddressFamily, MsgFlags, SockFlag, SockProtocol, SockType, recv, socket,
 };
 
-#[cfg(feature = "netlink")]
-use crate::dhcpv4::DhcpV4Message;
 #[cfg(not(feature = "netlink"))]
 use crate::ETH_ALEN;
+#[cfg(feature = "netlink")]
+use crate::dhcpv4::DhcpV4Message;
 
 #[cfg(feature = "netlink")]
 const UDHCPD_CONF: &str = "/tmp/mozim_test_udhcpd.conf";

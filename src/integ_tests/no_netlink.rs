@@ -3,10 +3,10 @@
 use std::net::Ipv6Addr;
 
 use super::env::{
-    get_iface_index, get_link_local_addr, init_log, with_dhcp_env,
-    FOO1_HOSTNAME, FOO1_STATIC_IPV6, FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID,
+    FOO1_HOSTNAME, FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID, FOO1_STATIC_IPV6,
     TEST_CLS_DST, TEST_CLS_DST_LEN, TEST_CLS_RT_ADDR, TEST_NIC_CLI,
-    TEST_NIC_CLI_MAC_RAW,
+    TEST_NIC_CLI_MAC_RAW, get_iface_index, get_link_local_addr, init_log,
+    with_dhcp_env,
 };
 use crate::{
     DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config, DhcpV4Lease, DhcpV4State,
