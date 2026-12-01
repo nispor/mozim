@@ -27,7 +27,7 @@
 - [ ] Persist the fallback DUID when no interface MAC address is available.
       RFC 8415 section 11 says the DUID SHOULD be stable across restarts,
       but `DhcpV6Duid::default()` generates a new random value each time.
-- [ ] When an IA_NA or IA_PD carries T1 greater than T2, discard only that
+- [x] When an IA_NA or IA_PD carries T1 greater than T2, discard only that
       IA option and continue processing the rest of the message, as
       required by RFC 8415 sections 21.4 and 21.21.
 - [x] Verify that the IAID and IA type in server replies match the IAID and

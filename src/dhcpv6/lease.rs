@@ -123,7 +123,12 @@ impl DhcpV6Lease {
                         DhcpV6Option::IANA(v) => Some(v),
                         _ => None,
                     })
-                    .find(|v| v.iaid == expected_iaid)
+                    .find(|v| {
+                        v.iaid == expected_iaid
+                            && !ia_t1_t2_invalid(
+                                "IA_NA", v.iaid, v.t1_sec, v.t2_sec,
+                            )
+                    })
                     .ok_or_else(|| {
                         no_matching_ia_err(expected_ia_type, expected_iaid)
                     })?;
@@ -206,7 +211,12 @@ impl DhcpV6Lease {
                         DhcpV6Option::IAPD(v) => Some(v),
                         _ => None,
                     })
-                    .find(|v| v.iaid == expected_iaid)
+                    .find(|v| {
+                        v.iaid == expected_iaid
+                            && !ia_t1_t2_invalid(
+                                "IA_PD", v.iaid, v.t1_sec, v.t2_sec,
+                            )
+                    })
                     .ok_or_else(|| {
                         no_matching_ia_err(expected_ia_type, expected_iaid)
                     })?;
@@ -391,6 +401,21 @@ impl DhcpV6Lease {
     }
 }
 
+/// RFC 8415 sections 21.4 and 21.21: when both T1 and T2 are non-zero
+/// and T1 is greater than T2, the IA option is invalid and must be
+/// discarded while the rest of the message is still processed.
+fn ia_t1_t2_invalid(name: &str, iaid: u32, t1: u32, t2: u32) -> bool {
+    if t1 > t2 && t1 > 0 && t2 > 0 {
+        log::info!(
+            "Discarding {name} with IAID {iaid}: T1 ({t1}) is greater than T2 \
+             ({t2})"
+        );
+        true
+    } else {
+        false
+    }
+}
+
 fn no_matching_ia_err(ia_type: DhcpV6IaType, iaid: u32) -> DhcpError {
     let name = match ia_type {
         DhcpV6IaType::NonTemporaryAddresses => "IA_NA",
@@ -399,7 +424,7 @@ fn no_matching_ia_err(ia_type: DhcpV6IaType, iaid: u32) -> DhcpError {
     };
     DhcpError::new(
         ErrorKind::InvalidDhcpMessage,
-        format!("DHCPv6 reply contains no {name} with IAID {iaid}"),
+        format!("DHCPv6 reply contains no usable {name} with IAID {iaid}"),
     )
 }
 
@@ -630,6 +655,114 @@ mod test {
             ),
         )));
         msg
+    }
+
+    #[test]
+    fn ia_t1_t2_invalid_requires_both_timers_nonzero() {
+        assert!(ia_t1_t2_invalid("IA_NA", 1, 100, 90));
+        assert!(!ia_t1_t2_invalid("IA_NA", 1, 100, 0));
+        assert!(!ia_t1_t2_invalid("IA_NA", 1, 0, 90));
+        assert!(!ia_t1_t2_invalid("IA_NA", 1, 60, 90));
+    }
+
+    #[test]
+    fn invalid_iana_is_discarded_and_later_iana_used() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let mut msg = valid_reply_msg(&client_duid);
+        msg.options.remove(DhcpV6OptionCode::IANA);
+        msg.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
+            1,
+            100,
+            90,
+            DhcpV6OptionIaAddr::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x11),
+                120,
+                240,
+            ),
+        )));
+        msg.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
+            1,
+            60,
+            90,
+            DhcpV6OptionIaAddr::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x99),
+                120,
+                240,
+            ),
+        )));
+
+        let lease = lease_from_iana(&msg, &client_duid).unwrap();
+
+        assert_eq!(lease.t1_sec, 60);
+        assert_eq!(lease.t2_sec, 90);
+        assert_eq!(
+            lease.address,
+            Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x99)
+        );
+    }
+
+    #[test]
+    fn invalid_iapd_is_discarded_and_later_iapd_used() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let mut msg = valid_reply_msg(&client_duid);
+        msg.options.remove(DhcpV6OptionCode::IANA);
+        msg.options.insert(DhcpV6Option::IAPD(DhcpV6OptionIaPd::new(
+            1,
+            100,
+            90,
+            DhcpV6OptionIaPrefix::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000b, 0, 0, 0, 0, 0),
+                56,
+                120,
+                240,
+            ),
+        )));
+        msg.options.insert(DhcpV6Option::IAPD(DhcpV6OptionIaPd::new(
+            1,
+            60,
+            90,
+            DhcpV6OptionIaPrefix::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0),
+                60,
+                120,
+                240,
+            ),
+        )));
+
+        let lease = lease_from_iapd(&msg, &client_duid).unwrap();
+
+        assert_eq!(lease.t1_sec, 60);
+        assert_eq!(lease.prefix_len, 60);
+        assert_eq!(
+            lease.address,
+            Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn reply_with_only_invalid_iana_is_rejected() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let mut msg = valid_reply_msg(&client_duid);
+        msg.options.remove(DhcpV6OptionCode::IANA);
+        msg.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
+            1,
+            100,
+            90,
+            DhcpV6OptionIaAddr::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x11),
+                120,
+                240,
+            ),
+        )));
+
+        let err = lease_from_iana(&msg, &client_duid).unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
+        assert!(
+            err.msg().contains("no usable IA_NA"),
+            "unexpected error message: {}",
+            err.msg()
+        );
     }
 
     #[test]
