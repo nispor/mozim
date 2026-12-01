@@ -198,6 +198,46 @@ impl DhcpV4Option {
         let len = data.len();
         let mut opt_buf = Buffer::new(data);
 
+        // RFC 2132 defines exact fixed lengths for these options.  A
+        // wrong length makes the option malformed; without this check the
+        // parser below would silently ignore trailing octets.
+        let expected_len = match code {
+            DhcpV4OptionCode::MessageType => Some(1),
+            DhcpV4OptionCode::RequestedIpAddress
+            | DhcpV4OptionCode::ServerIdentifier
+            | DhcpV4OptionCode::RenewalTime
+            | DhcpV4OptionCode::RebindingTime
+            | DhcpV4OptionCode::IpAddressLeaseTime
+            | DhcpV4OptionCode::SubnetMask
+            | DhcpV4OptionCode::BroadcastAddress => Some(4),
+            DhcpV4OptionCode::InterfaceMtu => Some(2),
+            _ => None,
+        };
+        if let Some(expected) = expected_len {
+            if len != expected {
+                return Err(DhcpError::new(
+                    ErrorKind::InvalidDhcpMessage,
+                    format!(
+                        "Invalid DHCPv4 option {} length {len}, should be \
+                         {expected}",
+                        u8::from(code)
+                    ),
+                ));
+            }
+        }
+        // RFC 2132 section 9.14: minimum length of the Client Identifier
+        // option is 2 octets.
+        if code == DhcpV4OptionCode::ClientIdentifier && len < 2 {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                format!(
+                    "Invalid DHCPv4 option {} length {len}, should be at \
+                     least 2",
+                    u8::from(code)
+                ),
+            ));
+        }
+
         Ok(match code {
             DhcpV4OptionCode::Pad => Self::Pad,
             DhcpV4OptionCode::End => Self::End,
@@ -1024,6 +1064,50 @@ mod test {
                     "option {code} with length {len} desynchronized parsing"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_parse_fixed_length_options_reject_wrong_length() {
+        let cases = [
+            (53u8, 0usize),
+            (53, 2),
+            (61, 0),
+            (61, 1),
+            (50, 3),
+            (50, 5),
+            (54, 3),
+            (54, 5),
+            (58, 3),
+            (58, 5),
+            (59, 3),
+            (59, 5),
+            (26, 1),
+            (26, 3),
+            (51, 3),
+            (51, 5),
+            (1, 3),
+            (1, 5),
+            (28, 3),
+            (28, 5),
+        ];
+
+        for (code, len) in cases {
+            let mut raw = vec![code, len as u8];
+            raw.extend(vec![0u8; len]);
+            raw.extend_from_slice(&[12, 4, b'h', b'o', b's', b't']);
+
+            let opts = parse_options(&raw);
+
+            assert!(
+                opts.get(code.into()).is_none(),
+                "option {code} with length {len} should be rejected"
+            );
+            assert_eq!(
+                opts.get(DhcpV4OptionCode::HostName),
+                Some(&DhcpV4Option::HostName("host".to_string())),
+                "option {code} with length {len} desynchronized parsing"
+            );
         }
     }
 
