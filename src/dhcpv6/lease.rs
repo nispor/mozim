@@ -508,6 +508,11 @@ mod test {
         )
     }
 
+    fn valid_duid() -> DhcpV6Duid {
+        // DUID-EN: type 2, enterprise number 1, identifier 1.
+        DhcpV6Duid::Raw(vec![0, 2, 0, 0, 0, 1, 1])
+    }
+
     fn prefix_delegation_reply(
         client_duid: &DhcpV6Duid,
         prefix_len: u8,
@@ -518,8 +523,7 @@ mod test {
         };
         msg.options
             .insert(DhcpV6Option::ClientId(client_duid.clone()));
-        msg.options
-            .insert(DhcpV6Option::ServerId(DhcpV6Duid::Raw(vec![2])));
+        msg.options.insert(DhcpV6Option::ServerId(valid_duid()));
         msg.options.insert(DhcpV6Option::IAPD(DhcpV6OptionIaPd::new(
             1,
             60,
@@ -596,7 +600,7 @@ mod test {
             preferred_time_sec: 120,
             valid_time_sec: 240,
             address: Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0),
-            srv_duid: DhcpV6Duid::Raw(vec![2]),
+            srv_duid: valid_duid(),
             ia_type: Some(DhcpV6IaType::NonTemporaryAddresses),
             prefix_len: 0,
             ..Default::default()
@@ -616,8 +620,7 @@ mod test {
         };
         msg.options
             .insert(DhcpV6Option::ClientId(client_duid.clone()));
-        msg.options
-            .insert(DhcpV6Option::ServerId(DhcpV6Duid::Raw(vec![2])));
+        msg.options.insert(DhcpV6Option::ServerId(valid_duid()));
         msg.options.insert(DhcpV6Option::DomainList(vec![
             "example.com".to_string(),
             "example.org".to_string(),
@@ -661,8 +664,7 @@ mod test {
         };
         msg.options
             .insert(DhcpV6Option::ClientId(client_duid.clone()));
-        msg.options
-            .insert(DhcpV6Option::ServerId(DhcpV6Duid::Raw(vec![2])));
+        msg.options.insert(DhcpV6Option::ServerId(valid_duid()));
         msg.options.insert(DhcpV6Option::DnsServers(vec![
             Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0x53),
             Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0x54),
@@ -718,8 +720,7 @@ mod test {
         };
         msg.options
             .insert(DhcpV6Option::ClientId(client_duid.clone()));
-        msg.options
-            .insert(DhcpV6Option::ServerId(DhcpV6Duid::Raw(vec![2])));
+        msg.options.insert(DhcpV6Option::ServerId(valid_duid()));
         msg.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
             1,
             60,
@@ -929,7 +930,7 @@ mod test {
         let lease = lease_from_iana(&msg, &client_duid).unwrap();
 
         assert_eq!(lease.cli_duid, client_duid);
-        assert_eq!(lease.srv_duid, DhcpV6Duid::Raw(vec![2]));
+        assert_eq!(lease.srv_duid, valid_duid());
     }
 
     #[test]
@@ -969,8 +970,7 @@ mod test {
         let client_duid = DhcpV6Duid::Raw(vec![1]);
         let mut msg = valid_reply_msg(&client_duid);
         msg.options.remove(DhcpV6OptionCode::ClientId);
-        msg.options
-            .insert(DhcpV6Option::ClientId(DhcpV6Duid::Raw(vec![2])));
+        msg.options.insert(DhcpV6Option::ClientId(valid_duid()));
 
         let err = lease_from_iana(&msg, &client_duid).unwrap_err();
 
