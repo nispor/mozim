@@ -38,6 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 sudo ./utils/test_env_mozim &
 cargo run --example mozim_dhcpv4
 cargo run --example mozim_dhcpv6
+cargo run --example mozim_dhcpv6_duid
 ```
 
 ## Known issues

@@ -23,12 +23,12 @@ pub enum DhcpV6Duid {
 }
 
 impl Default for DhcpV6Duid {
+    /// Generate a random fallback DUID.
+    ///
+    /// Prefer [`DhcpV6Duid::new_random()`] when the value will be
+    /// persisted; the two are equivalent.
     fn default() -> Self {
-        let mut rand_data = [0u8; 16];
-        rand::fill(&mut rand_data);
-        rand_data[0] = 0;
-        rand_data[1] = 255;
-        Self::Raw(rand_data.to_vec())
+        Self::new_random()
     }
 }
 
@@ -38,6 +38,50 @@ const DUID_TYPE_LL: u16 = 3;
 const DUID_TYPE_UUID: u16 = 4;
 
 impl DhcpV6Duid {
+    /// Generate a random DUID for use when no interface MAC address is
+    /// available.
+    ///
+    /// RFC 8415 section 11 requires a client's DUID to be stable across
+    /// restarts.  mozim does not persist it: callers must store
+    /// [`Self::to_bytes()`] somewhere durable, restore it with
+    /// [`Self::from_bytes()`] on the next start and install it with
+    /// [`crate::DhcpV6Config::set_duid()`].  Otherwise a new value is
+    /// generated for every client instance.
+    pub fn new_random() -> Self {
+        let mut rand_data = [0u8; 16];
+        rand::fill(&mut rand_data);
+        // DUID type 255 is unassigned but clients and servers must treat
+        // DUIDs as opaque, so this is a valid private fallback value.
+        rand_data[0] = 0;
+        rand_data[1] = 255;
+        Self::Raw(rand_data.to_vec())
+    }
+
+    /// Serialize the DUID into the opaque byte representation carried in
+    /// the Client Identifier and Server Identifier options.
+    ///
+    /// Callers that manage DUID persistence can store these bytes and
+    /// restore them with [`Self::from_bytes()`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut buf = BufferMut::new();
+        self.emit(&mut buf);
+        buf.data
+    }
+
+    /// Parse a DUID from its opaque byte representation.
+    ///
+    /// Unknown or malformed DUID types are kept verbatim as
+    /// [`DhcpV6Duid::Raw`], because RFC 8415 section 11 requires DUIDs
+    /// to be treated as opaque values.
+    pub fn from_bytes(raw: &[u8]) -> Self {
+        if raw.is_empty() {
+            return Self::Raw(Vec::new());
+        }
+        let mut buf = Buffer::new(raw);
+        Self::parse(&mut buf, raw.len())
+            .unwrap_or_else(|_| Self::Raw(raw.to_vec()))
+    }
+
     pub(crate) fn parse(
         buf: &mut Buffer,
         len: usize,
@@ -345,6 +389,69 @@ mod test {
         assert_eq!(buf.data.as_slice(), raw);
 
         Ok(())
+    }
+
+    #[test]
+    fn duid_bytes_round_trip_llt() {
+        let raw: &[u8] = &[
+            0x00, 0x01, 0x00, 0x01, 0x30, 0x7a, 0x70, 0xb8, 0x72, 0x07, 0x26,
+            0xd9, 0x99, 0xd9,
+        ];
+
+        let duid = DhcpV6Duid::from_bytes(raw);
+
+        assert_eq!(
+            duid,
+            DhcpV6Duid::LinkLayerAddressPlusTime(
+                DhcpV6DuidLinkLayerAddrPlusTime {
+                    hardware_type: 1,
+                    time: 0x307a70b8,
+                    link_layer_address: vec![
+                        0x72, 0x07, 0x26, 0xd9, 0x99, 0xd9
+                    ],
+                }
+            )
+        );
+        assert_eq!(duid.to_bytes(), raw);
+    }
+
+    #[test]
+    fn duid_from_bytes_keeps_unknown_type_raw() {
+        let raw = vec![0x00, 0xff, 0xaa, 0xbb];
+
+        let duid = DhcpV6Duid::from_bytes(&raw);
+
+        assert_eq!(duid, DhcpV6Duid::Raw(raw.clone()));
+        assert_eq!(duid.to_bytes(), raw);
+    }
+
+    #[test]
+    fn duid_from_bytes_keeps_malformed_known_type_raw() {
+        // DUID-LL needs a hardware type and address after the type field.
+        let raw = vec![0x00, 0x03];
+
+        let duid = DhcpV6Duid::from_bytes(&raw);
+
+        assert_eq!(duid, DhcpV6Duid::Raw(raw.clone()));
+        assert_eq!(duid.to_bytes(), raw);
+    }
+
+    #[test]
+    fn duid_from_bytes_empty_stays_empty() {
+        let duid = DhcpV6Duid::from_bytes(&[]);
+
+        assert!(duid.is_empty());
+        assert_eq!(duid.to_bytes(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn new_random_duid_is_stable_when_serialized() {
+        let duid = DhcpV6Duid::new_random();
+        let raw = duid.to_bytes();
+
+        assert!(!raw.is_empty());
+        assert_eq!(DhcpV6Duid::from_bytes(&raw), duid);
+        assert_eq!(DhcpV6Duid::default().to_bytes().len(), raw.len());
     }
 
     // TODO: Add test for UUID, but I never able to capture third party DHCP

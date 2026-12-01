@@ -165,7 +165,12 @@ impl DhcpV6Config {
         self
     }
 
-    /// Set arbitrary DUID
+    /// Set an arbitrary DUID.
+    ///
+    /// Use this to install a DUID restored from persistent storage.  See
+    /// [`DhcpV6Duid::to_bytes()`] and [`DhcpV6Duid::from_bytes()`] for
+    /// serialization and [`DhcpV6Duid::new_random()`] for a fallback
+    /// value when the interface has no usable MAC address.
     pub fn set_duid(&mut self, duid: DhcpV6Duid) -> &mut Self {
         self.duid = duid;
         self
@@ -192,9 +197,15 @@ impl DhcpV6Config {
         self
     }
 
-    /// Get DUID or initialize to DhcpV6Duid::LinkLayerAddress() when found MAC
-    /// address of specified interface, fallback to `DhcpV6Duid::default()`
-    /// if no MAC address.
+    /// Get the DUID, initializing it from the interface MAC address when
+    /// one is available.
+    ///
+    /// RFC 8415 section 11 requires a stable DUID across restarts, but
+    /// mozim does not persist it.  When no MAC address is available the
+    /// fallback is [`DhcpV6Duid::new_random()`], so the caller must store
+    /// [`DhcpV6Duid::to_bytes()`], restore it with
+    /// [`DhcpV6Duid::from_bytes()`] and pass it back via
+    /// [`DhcpV6Config::set_duid()`] on the next start.
     pub fn get_duid_or_init(&mut self) -> &DhcpV6Duid {
         if self.duid.is_empty() {
             self.duid = if let Some(mac) = self.src_mac.as_ref() {
@@ -203,7 +214,7 @@ impl DhcpV6Config {
                     mac,
                 ))
             } else {
-                DhcpV6Duid::default()
+                DhcpV6Duid::new_random()
             };
         }
         &self.duid

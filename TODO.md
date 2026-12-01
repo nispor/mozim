@@ -24,9 +24,11 @@
       addresses that are no longer valid.
 - [x] Reject `DhcpV6Mode::PrefixDelegation(len)` when `len > 128` instead
       of emitting an invalid IA Prefix hint (RFC 8415 section 21.22).
-- [ ] Persist the fallback DUID when no interface MAC address is available.
-      RFC 8415 section 11 says the DUID SHOULD be stable across restarts,
-      but `DhcpV6Duid::default()` generates a new random value each time.
+- [x] Persist the fallback DUID when no interface MAC address is available.
+      Persistence is the caller's responsibility: `DhcpV6Duid::new_random()`
+      creates a fallback, `to_bytes()`/`from_bytes()` serialize it, and
+      `DhcpV6Config::set_duid()` installs the stored value. See
+      `examples/mozim_dhcpv6_duid.rs`.
 - [x] When an IA_NA or IA_PD carries T1 greater than T2, discard only that
       IA option and continue processing the rest of the message, as
       required by RFC 8415 sections 21.4 and 21.21.
