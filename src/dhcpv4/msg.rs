@@ -321,9 +321,10 @@ impl DhcpV4Message {
         )
     }
 
-    pub(crate) fn to_proxy_eth_packet_unicast(
+    pub(crate) fn to_eth_packet_unicast(
         &self,
         lease: &DhcpV4Lease,
+        dst_mac: &[u8],
     ) -> Result<Vec<u8>, DhcpError> {
         let dhcp_msg_buff = self.to_dhcp_packet()?;
         // RFC 2131 section 4.1: clients MUST use the address carried in
@@ -337,7 +338,7 @@ impl DhcpV4Message {
         };
         gen_eth_packet(
             &self.chaddr,
-            &lease.srv_mac,
+            dst_mac,
             &lease.yiaddr,
             &dst_ip,
             CLIENT_PORT,
@@ -974,8 +975,10 @@ mod test {
         .unwrap();
 
         let msg = DhcpV4Message::new_release(0x20260918, &config, &lease);
-        let frame = msg.to_proxy_eth_packet_unicast(&lease).unwrap();
+        let dst_mac = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
+        let frame = msg.to_eth_packet_unicast(&lease, &dst_mac).unwrap();
 
+        assert_eq!(&frame[0..6], &dst_mac);
         // IPv4 destination address starts at octet 30 of the frame.
         assert_eq!(&frame[30..34], &[192, 0, 2, 1]);
     }

@@ -290,6 +290,82 @@ impl DhcpV4Socket for DhcpRawSocket {
     }
 }
 
+/// Look up a neighbour's Ethernet address in the kernel ARP cache.
+///
+/// A raw packet socket bypasses the IP stack, so it cannot ask the
+/// kernel to resolve the DHCP server's link-layer address.  When the
+/// server MAC was not learned from a raw-socket reply, use the ARP
+/// cache instead of falling back to a broadcast frame.
+pub(crate) fn get_neighbour_mac(
+    iface_name: &str,
+    ip: Ipv4Addr,
+) -> Result<[u8; ETH_ALEN], DhcpError> {
+    let iface_name_cstr = CString::new(iface_name)?;
+    let iface_bytes = iface_name_cstr.as_bytes_with_nul();
+    if iface_bytes.len() > 16 {
+        return Err(DhcpError::new(
+            ErrorKind::InvalidArgument,
+            format!("Interface name {iface_name} is too long for ARP lookup"),
+        ));
+    }
+
+    let fd = unsafe {
+        libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0)
+    };
+    if fd < 0 {
+        return Err(DhcpError::new(
+            ErrorKind::IoError,
+            format!(
+                "Failed to create socket for ARP lookup: {}",
+                Errno::last()
+            ),
+        ));
+    }
+
+    let mut req: libc::arpreq = unsafe { std::mem::zeroed() };
+    for (dst, src) in req.arp_dev.iter_mut().zip(iface_bytes) {
+        *dst = *src as libc::c_char;
+    }
+    // `arp_pa` is a generic sockaddr carrying a sockaddr_in for IPv4.
+    unsafe {
+        let pa =
+            &mut req.arp_pa as *mut libc::sockaddr as *mut libc::sockaddr_in;
+        (*pa).sin_family = libc::AF_INET as libc::sa_family_t;
+        (*pa).sin_addr = libc::in_addr {
+            s_addr: u32::from_ne_bytes(ip.octets()),
+        };
+    }
+
+    let rc = unsafe { libc::ioctl(fd, libc::SIOCGARP, &mut req) };
+    let errno = Errno::last();
+    unsafe {
+        libc::close(fd);
+    }
+    if rc < 0 {
+        return Err(DhcpError::new(
+            ErrorKind::IoError,
+            format!(
+                "No ARP entry for DHCP server {ip} on {iface_name}: {errno}"
+            ),
+        ));
+    }
+    if req.arp_flags & libc::ATF_COM == 0 {
+        return Err(DhcpError::new(
+            ErrorKind::IoError,
+            format!(
+                "ARP entry for DHCP server {ip} on {iface_name} is incomplete"
+            ),
+        ));
+    }
+
+    let mut mac = [0u8; ETH_ALEN];
+    for (slot, byte) in mac.iter_mut().zip(req.arp_ha.sa_data.iter()) {
+        *slot = *byte as u8;
+    }
+    log::debug!("Resolved DHCP server {ip} MAC to {mac:?}");
+    Ok(mac)
+}
+
 fn create_raw_eth_socket() -> Result<OwnedFd, DhcpError> {
     nix::sys::socket::socket(
         AddressFamily::Packet,
@@ -451,6 +527,13 @@ mod test {
         fn is_raw(&self) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn test_get_neighbour_mac_reports_missing_entry() {
+        // 192.0.2.254 is in the TEST-NET-1 range and must not have an ARP
+        // entry on the loopback interface.
+        assert!(get_neighbour_mac("lo", Ipv4Addr::new(192, 0, 2, 254)).is_err());
     }
 
     #[test]
