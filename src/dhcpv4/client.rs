@@ -465,8 +465,10 @@ mod test {
 
     #[test]
     fn test_clean_up_resets_retry_count() {
-        let mut cli = DhcpV4Client::default();
-        cli.retry_count = 3;
+        let mut cli = DhcpV4Client {
+            retry_count: 3,
+            ..Default::default()
+        };
 
         cli.clean_up();
 
