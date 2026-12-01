@@ -85,7 +85,7 @@ impl DhcpV4Config {
     ) -> Result<&mut Self, DhcpError> {
         if mac.len() != ETH_ALEN {
             return Err(DhcpError::new(
-                ErrorKind::NotSupported,
+                ErrorKind::InvalidArgument,
                 format!("Only support ethernet MAC address({ETH_ALEN} bytes)",),
             ));
         }
@@ -298,6 +298,13 @@ mod test {
         config.set_iface_index(2);
         config.set_iface_mac_raw(&TEST_MAC).unwrap();
         assert!(!config.need_resolve());
+    }
+
+    #[test]
+    fn test_set_iface_mac_raw_rejects_invalid_length() {
+        let mut config = DhcpV4Config::new("eth1");
+        let err = config.set_iface_mac_raw(&[0x02, 0x00, 0x00]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidArgument);
     }
 
     #[test]
