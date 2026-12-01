@@ -2,7 +2,7 @@
 
 ## DHCPv4
 
-- [ ] Generate a new transaction ID for each new DHCPv4 message exchange.
+- [x] Generate a new transaction ID for each new DHCPv4 message exchange.
       The current client reuses one `xid` for Discover, Request, Renew,
       Rebind, and Release.
 - [ ] Validate that DHCPOFFER and DHCPACK replies match the client's

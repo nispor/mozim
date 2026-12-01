@@ -11,6 +11,7 @@ use crate::{DhcpError, DhcpV4Client, DhcpV4State, ErrorKind};
 impl DhcpV4Client {
     // Broadcast to all DHCP servers requesting lease extension with ciaddr.
     pub(crate) async fn rebind(&mut self) -> Result<(), DhcpError> {
+        self.new_xid();
         loop {
             let max_wait_time = self.rebind_max_wait_time()?;
 

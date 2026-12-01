@@ -91,14 +91,11 @@ impl DhcpV4Client {
             InitMode::Discover
         };
 
-        let xid = rand::random();
-
         Ok(Self {
             config,
             lease,
             state: DhcpV4State::InitReboot,
             init_mode,
-            xid,
             ..Default::default()
         })
     }
@@ -147,6 +144,18 @@ impl DhcpV4Client {
             ))?);
         }
         self.timeout_timer.as_ref().unwrap().remains()
+    }
+
+    /// Generate a new transaction ID for a new DHCPv4 message exchange.
+    ///
+    /// RFC 2131 section 4.1 only requires the DHCPDISCOVER and its
+    /// DHCPREQUEST to share one `xid`; retransmissions of the same
+    /// message are also matched by that value.  Every new exchange
+    /// (discovery, INIT-REBOOT, renew, rebind and release) therefore
+    /// needs its own identifier to avoid matching stale replies.
+    pub(crate) fn new_xid(&mut self) -> u32 {
+        self.xid = rand::random();
+        self.xid
     }
 
     pub(crate) fn start_trans_timer(&mut self) {
@@ -214,7 +223,7 @@ impl DhcpV4Client {
         lease: &DhcpV4Lease,
     ) -> Result<(), DhcpError> {
         let dhcp_msg =
-            DhcpV4Message::new_release(self.xid, &self.config, lease);
+            DhcpV4Message::new_release(self.new_xid(), &self.config, lease);
         if self.config.is_proxy {
             self.get_raw_socket_or_init()
                 .await?
@@ -359,6 +368,18 @@ mod test {
             "timeout should decrease across run() calls: {first:?} -> \
              {second:?}"
         );
+    }
+
+    #[test]
+    fn test_new_xid_uses_fresh_value() {
+        let mut cli = DhcpV4Client::default();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..4 {
+            let xid = cli.new_xid();
+            assert_eq!(cli.xid, xid);
+            seen.insert(xid);
+        }
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]

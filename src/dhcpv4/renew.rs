@@ -45,6 +45,7 @@ impl DhcpV4Client {
 
     // Unicast DHCPREQUEST to DHCP server
     pub(crate) async fn renew(&mut self) -> Result<(), DhcpError> {
+        self.new_xid();
         // A renewal is a new DHCP process; `secs` counts from its start.
         self.start_trans_timer();
         loop {
