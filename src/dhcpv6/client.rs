@@ -52,7 +52,7 @@ pub struct DhcpV6Client {
     pub(crate) trans_begin_time: Instant,
     pub(crate) retransmit_timeout: Duration,
     /// Maximum retransmission timeout for Solicit, from SOL_MAX_RT
-    /// (RFC 8415 section 21.24).
+    /// (RFC 8415 section 21.24), retained for the lifetime of the client.
     pub(crate) sol_max_rt: Duration,
     pub(crate) t1_timer: Option<DhcpTimer>,
     pub(crate) t2_timer: Option<DhcpTimer>,
@@ -572,6 +572,18 @@ mod test {
         cli.clean_up();
 
         assert_ne!(cli.xid, old_xid);
+    }
+
+    #[tokio::test]
+    async fn test_clean_up_retains_sol_max_rt() {
+        let mut cli = test_client().await;
+        let mut lease = manual_lease();
+        lease.sol_max_rt = Some(120);
+        cli.done(lease).unwrap();
+
+        cli.clean_up();
+
+        assert_eq!(cli.sol_max_rt, Duration::from_secs(120));
     }
 
     #[tokio::test]
