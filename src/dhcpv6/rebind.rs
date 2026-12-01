@@ -111,6 +111,9 @@ impl DhcpV6Client {
         );
         let xid = self.xid;
         let client_duid = self.config.duid.clone();
+        let iaid = lease.iaid;
+        let ia_type =
+            lease.ia_type.unwrap_or_else(|| self.config.mode.ia_type());
 
         let udp_socket = self.get_udp_socket_or_init().await?;
 
@@ -123,7 +126,13 @@ impl DhcpV6Client {
         // failing on first DHCP invalid reply
         loop {
             match udp_socket
-                .recv_dhcp_lease(DhcpV6MessageType::Reply, xid, &client_duid)
+                .recv_dhcp_lease(
+                    DhcpV6MessageType::Reply,
+                    xid,
+                    &client_duid,
+                    iaid,
+                    ia_type,
+                )
                 .await
             {
                 Ok(Some(l)) => {

@@ -96,6 +96,8 @@ impl DhcpV6Client {
             new_solicit_msg(self.xid, &self.config, &self.trans_begin_time);
         let xid = self.xid;
         let client_duid = self.config.duid.clone();
+        let iaid = self.config.iaid;
+        let ia_type = self.config.mode.ia_type();
         let udp_socket = self.get_udp_socket_or_init().await?;
 
         log::debug!("Sending Solicit");
@@ -114,6 +116,8 @@ impl DhcpV6Client {
                     DhcpV6MessageType::Advertise,
                     xid,
                     &client_duid,
+                    iaid,
+                    ia_type,
                 )
                 .await
             {

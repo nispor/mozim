@@ -79,6 +79,8 @@ impl DhcpV6Lease {
     pub(crate) fn new_from_msg(
         msg: &DhcpV6Message,
         expected_cli_duid: &DhcpV6Duid,
+        expected_iaid: u32,
+        expected_ia_type: DhcpV6IaType,
     ) -> Result<Self, DhcpError> {
         let mut ret = Self {
             xid: msg.xid(),
@@ -112,101 +114,130 @@ impl DhcpV6Lease {
                 ));
             }
         }
-        if let Some(DhcpV6Option::IANA(v)) =
-            msg.options.get_first(DhcpV6OptionCode::IANA)
-        {
-            ret.ia_type = Some(DhcpV6IaType::NonTemporaryAddresses);
-            // RFC 8415: In a typical deployment, the server will grant
-            // one address for each IA_NA option.
-            // So we only take first address
-            if v.is_success() {
-                if let Some(addr) = v.address.as_ref() {
-                    ret.address = addr.address;
-                    ret.preferred_time_sec = addr.preferred_time_sec;
-                    ret.valid_time_sec = addr.valid_time_sec;
-                    ret.iaid = v.iaid;
-                    ret.t1_sec = v.t1_sec;
-                    ret.t2_sec = v.t2_sec;
+        match expected_ia_type {
+            DhcpV6IaType::NonTemporaryAddresses => {
+                let v = msg
+                    .options
+                    .get_all(DhcpV6OptionCode::IANA)
+                    .filter_map(|opt| match opt {
+                        DhcpV6Option::IANA(v) => Some(v),
+                        _ => None,
+                    })
+                    .find(|v| v.iaid == expected_iaid)
+                    .ok_or_else(|| {
+                        no_matching_ia_err(expected_ia_type, expected_iaid)
+                    })?;
+                ret.ia_type = Some(DhcpV6IaType::NonTemporaryAddresses);
+                // RFC 8415: In a typical deployment, the server will grant
+                // one address for each IA_NA option.
+                // So we only take first address
+                if v.is_success() {
+                    if let Some(addr) = v.address.as_ref() {
+                        ret.address = addr.address;
+                        ret.preferred_time_sec = addr.preferred_time_sec;
+                        ret.valid_time_sec = addr.valid_time_sec;
+                        ret.iaid = v.iaid;
+                        ret.t1_sec = v.t1_sec;
+                        ret.t2_sec = v.t2_sec;
+                    }
+                } else if let Some(status) = v.status.as_ref() {
+                    log::info!(
+                        "Lease not successful for IANA in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
+                } else if let Some(status) =
+                    v.address.as_ref().and_then(|addr| addr.status.as_ref())
+                {
+                    log::info!(
+                        "Lease not successful for IANA in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
                 }
-            } else if let Some(status) = v.status.as_ref() {
-                log::info!(
-                    "Lease not successful for IANA in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
-            } else if let Some(status) =
-                v.address.as_ref().and_then(|addr| addr.status.as_ref())
-            {
-                log::info!(
-                    "Lease not successful for IANA in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
             }
-        }
-        if let Some(DhcpV6Option::IATA(v)) =
-            msg.options.get_first(DhcpV6OptionCode::IATA)
-        {
-            ret.ia_type = Some(DhcpV6IaType::TemporaryAddresses);
-
-            if v.is_success() {
-                if let Some(addr) = v.address.as_ref() {
-                    ret.address = addr.address;
-                    ret.preferred_time_sec =
-                        TEMP_PREFERRED_LIFETIME.as_secs() as u32;
-                    ret.valid_time_sec = TEMP_VALID_LIFETIME.as_secs() as u32;
-                    ret.iaid = v.iaid;
+            DhcpV6IaType::TemporaryAddresses => {
+                let v = msg
+                    .options
+                    .get_all(DhcpV6OptionCode::IATA)
+                    .filter_map(|opt| match opt {
+                        DhcpV6Option::IATA(v) => Some(v),
+                        _ => None,
+                    })
+                    .find(|v| v.iaid == expected_iaid)
+                    .ok_or_else(|| {
+                        no_matching_ia_err(expected_ia_type, expected_iaid)
+                    })?;
+                ret.ia_type = Some(DhcpV6IaType::TemporaryAddresses);
+                if v.is_success() {
+                    if let Some(addr) = v.address.as_ref() {
+                        ret.address = addr.address;
+                        ret.preferred_time_sec =
+                            TEMP_PREFERRED_LIFETIME.as_secs() as u32;
+                        ret.valid_time_sec =
+                            TEMP_VALID_LIFETIME.as_secs() as u32;
+                        ret.iaid = v.iaid;
+                    }
+                } else if let Some(status) = v.status.as_ref() {
+                    log::info!(
+                        "Lease not successful for IATA in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
+                } else if let Some(status) =
+                    v.address.as_ref().and_then(|addr| addr.status.as_ref())
+                {
+                    log::info!(
+                        "Lease not successful for IATA in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
                 }
-            } else if let Some(status) = v.status.as_ref() {
-                log::info!(
-                    "Lease not successful for IATA in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
-            } else if let Some(status) =
-                v.address.as_ref().and_then(|addr| addr.status.as_ref())
-            {
-                log::info!(
-                    "Lease not successful for IATA in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
             }
-        }
-        if let Some(DhcpV6Option::IAPD(v)) =
-            msg.options.get_first(DhcpV6OptionCode::IAPD)
-        {
-            ret.ia_type = Some(DhcpV6IaType::PrefixDelegation);
-            if v.is_success() {
-                if let Some(prefix) = v.prefix.as_ref() {
-                    ret.address = prefix.prefix;
-                    ret.preferred_time_sec = prefix.preferred_time_sec;
-                    ret.valid_time_sec = prefix.valid_time_sec;
-                    ret.prefix_len = prefix.prefix_len;
-                    ret.iaid = v.iaid;
-                    ret.t1_sec = v.t1_sec;
-                    ret.t2_sec = v.t2_sec;
+            DhcpV6IaType::PrefixDelegation => {
+                let v = msg
+                    .options
+                    .get_all(DhcpV6OptionCode::IAPD)
+                    .filter_map(|opt| match opt {
+                        DhcpV6Option::IAPD(v) => Some(v),
+                        _ => None,
+                    })
+                    .find(|v| v.iaid == expected_iaid)
+                    .ok_or_else(|| {
+                        no_matching_ia_err(expected_ia_type, expected_iaid)
+                    })?;
+                ret.ia_type = Some(DhcpV6IaType::PrefixDelegation);
+                if v.is_success() {
+                    if let Some(prefix) = v.prefix.as_ref() {
+                        ret.address = prefix.prefix;
+                        ret.preferred_time_sec = prefix.preferred_time_sec;
+                        ret.valid_time_sec = prefix.valid_time_sec;
+                        ret.prefix_len = prefix.prefix_len;
+                        ret.iaid = v.iaid;
+                        ret.t1_sec = v.t1_sec;
+                        ret.t2_sec = v.t2_sec;
+                    }
+                } else if let Some(status) = v.status.as_ref() {
+                    log::info!(
+                        "Lease not successful for IAPD in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
+                } else if let Some(status) =
+                    v.prefix.as_ref().and_then(|prefix| prefix.status.as_ref())
+                {
+                    log::info!(
+                        "Lease not successful for IAPD in DHCPv6 message: \
+                         code {}, message {}",
+                        status.status,
+                        status.message
+                    );
                 }
-            } else if let Some(status) = v.status.as_ref() {
-                log::info!(
-                    "Lease not successful for IAPD in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
-            } else if let Some(status) =
-                v.prefix.as_ref().and_then(|prefix| prefix.status.as_ref())
-            {
-                log::info!(
-                    "Lease not successful for IAPD in DHCPv6 message: code \
-                     {}, message {}",
-                    status.status,
-                    status.message
-                );
             }
         }
         if let Some(DhcpV6Option::ServerUnicast(srv_ip)) =
@@ -360,6 +391,18 @@ impl DhcpV6Lease {
     }
 }
 
+fn no_matching_ia_err(ia_type: DhcpV6IaType, iaid: u32) -> DhcpError {
+    let name = match ia_type {
+        DhcpV6IaType::NonTemporaryAddresses => "IA_NA",
+        DhcpV6IaType::TemporaryAddresses => "IA_TA",
+        DhcpV6IaType::PrefixDelegation => "IA_PD",
+    };
+    DhcpError::new(
+        ErrorKind::InvalidDhcpMessage,
+        format!("DHCPv6 reply contains no {name} with IAID {iaid}"),
+    )
+}
+
 #[cfg(test)]
 mod test {
     use std::net::Ipv6Addr;
@@ -369,6 +412,30 @@ mod test {
         dhcpv6::msg::DhcpV6MessageType, DhcpV6OptionIaAddr, DhcpV6OptionIaNa,
         DhcpV6OptionIaPd, DhcpV6OptionIaPrefix,
     };
+
+    fn lease_from_iana(
+        msg: &DhcpV6Message,
+        client_duid: &DhcpV6Duid,
+    ) -> Result<DhcpV6Lease, DhcpError> {
+        DhcpV6Lease::new_from_msg(
+            msg,
+            client_duid,
+            1,
+            DhcpV6IaType::NonTemporaryAddresses,
+        )
+    }
+
+    fn lease_from_iapd(
+        msg: &DhcpV6Message,
+        client_duid: &DhcpV6Duid,
+    ) -> Result<DhcpV6Lease, DhcpError> {
+        DhcpV6Lease::new_from_msg(
+            msg,
+            client_duid,
+            1,
+            DhcpV6IaType::PrefixDelegation,
+        )
+    }
 
     fn prefix_delegation_reply(
         client_duid: &DhcpV6Duid,
@@ -401,7 +468,7 @@ mod test {
         let client_duid = DhcpV6Duid::Raw(vec![1]);
         let msg = prefix_delegation_reply(&client_duid, 129);
 
-        let err = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap_err();
+        let err = lease_from_iapd(&msg, &client_duid).unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
         assert!(
@@ -416,7 +483,7 @@ mod test {
         let client_duid = DhcpV6Duid::Raw(vec![1]);
         let msg = prefix_delegation_reply(&client_duid, 128);
 
-        let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+        let lease = lease_from_iapd(&msg, &client_duid).unwrap();
 
         assert_eq!(lease.prefix_len, 128);
     }
@@ -469,7 +536,7 @@ mod test {
             ),
         )));
 
-        let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+        let lease = lease_from_iana(&msg, &client_duid).unwrap();
         assert_eq!(lease.cli_duid, client_duid);
         assert_eq!(
             lease.domain_list,
@@ -510,7 +577,7 @@ mod test {
             ),
         )));
 
-        let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+        let lease = lease_from_iana(&msg, &client_duid).unwrap();
         assert_eq!(
             lease.dns_srvs,
             vec![
@@ -537,7 +604,7 @@ mod test {
                 },
             ));
 
-            let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+            let lease = lease_from_iana(&msg, &client_duid).unwrap();
 
             assert_eq!(lease.sol_max_rt, expected, "SOL_MAX_RT {value}");
         }
@@ -566,11 +633,78 @@ mod test {
     }
 
     #[test]
+    fn new_from_msg_rejects_mismatched_iaid() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let msg = valid_reply_msg(&client_duid);
+
+        let err = DhcpV6Lease::new_from_msg(
+            &msg,
+            &client_duid,
+            2,
+            DhcpV6IaType::NonTemporaryAddresses,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
+        assert!(
+            err.msg().contains("IA_NA") && err.msg().contains('2'),
+            "unexpected error message: {}",
+            err.msg()
+        );
+    }
+
+    #[test]
+    fn new_from_msg_rejects_mismatched_ia_type() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let msg = valid_reply_msg(&client_duid);
+
+        let err = DhcpV6Lease::new_from_msg(
+            &msg,
+            &client_duid,
+            1,
+            DhcpV6IaType::PrefixDelegation,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
+        assert!(
+            err.msg().contains("IA_PD"),
+            "unexpected error message: {}",
+            err.msg()
+        );
+    }
+
+    #[test]
+    fn new_from_msg_selects_the_requested_iaid() {
+        let client_duid = DhcpV6Duid::Raw(vec![1]);
+        let mut msg = valid_reply_msg(&client_duid);
+        // A second IA_NA for another IAID must not shadow the requested one.
+        msg.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
+            2,
+            60,
+            90,
+            DhcpV6OptionIaAddr::new(
+                Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x22),
+                120,
+                240,
+            ),
+        )));
+
+        let lease = lease_from_iana(&msg, &client_duid).unwrap();
+
+        assert_eq!(lease.iaid, 1);
+        assert_eq!(
+            lease.address,
+            Ipv6Addr::new(0x2001, 0xdb8, 0x000a, 0, 0, 0, 0, 0x99)
+        );
+    }
+
+    #[test]
     fn new_from_msg_accepts_matching_reply_identifiers() {
         let client_duid = DhcpV6Duid::Raw(vec![1]);
         let msg = valid_reply_msg(&client_duid);
 
-        let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+        let lease = lease_from_iana(&msg, &client_duid).unwrap();
 
         assert_eq!(lease.cli_duid, client_duid);
         assert_eq!(lease.srv_duid, DhcpV6Duid::Raw(vec![2]));
@@ -582,7 +716,7 @@ mod test {
         let mut msg = valid_reply_msg(&client_duid);
         msg.options.remove(DhcpV6OptionCode::ServerId);
 
-        let err = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap_err();
+        let err = lease_from_iana(&msg, &client_duid).unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
         assert!(
@@ -598,7 +732,7 @@ mod test {
         let mut msg = valid_reply_msg(&client_duid);
         msg.options.remove(DhcpV6OptionCode::ClientId);
 
-        let err = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap_err();
+        let err = lease_from_iana(&msg, &client_duid).unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
         assert!(
@@ -616,7 +750,7 @@ mod test {
         msg.options
             .insert(DhcpV6Option::ClientId(DhcpV6Duid::Raw(vec![2])));
 
-        let err = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap_err();
+        let err = lease_from_iana(&msg, &client_duid).unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
         assert!(

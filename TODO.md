@@ -30,7 +30,7 @@
 - [ ] When an IA_NA or IA_PD carries T1 greater than T2, discard only that
       IA option and continue processing the rest of the message, as
       required by RFC 8415 sections 21.4 and 21.21.
-- [ ] Verify that the IAID and IA type in server replies match the IAID and
+- [x] Verify that the IAID and IA type in server replies match the IAID and
       IA type requested by the client.
 - [ ] Support multiple simultaneous IA_NA, IA_TA, and IA_PD bindings. The
       current lease model keeps only one lease and uses `get_first()` for

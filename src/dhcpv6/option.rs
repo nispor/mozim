@@ -42,6 +42,16 @@ impl DhcpV6Options {
             .and_then(|opts| opts.first())
     }
 
+    pub(crate) fn get_all(
+        &self,
+        code: DhcpV6OptionCode,
+    ) -> impl Iterator<Item = &DhcpV6Option> {
+        self.data
+            .get(&code)
+            .into_iter()
+            .flat_map(|opts| opts.iter())
+    }
+
     pub(crate) fn insert(&mut self, opt: DhcpV6Option) {
         self.data.entry(opt.code()).or_default().push(opt);
     }
