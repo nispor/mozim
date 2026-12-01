@@ -115,6 +115,7 @@ impl DhcpV4Client {
         let dhcp_msg =
             DhcpV4Message::new_rebind(self.xid, &self.config, lease, secs);
         let xid = self.xid;
+        let config = self.config.clone();
         let raw_socket = self.get_raw_socket_or_init().await?;
 
         log::debug!("Sending broadcast DHCPREQUEST for rebind");
@@ -124,7 +125,7 @@ impl DhcpV4Client {
             .await?;
         log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
         loop {
-            match raw_socket.recv_dhcp_reply(xid).await {
+            match raw_socket.recv_dhcp_reply(xid, &config).await {
                 Ok(Some(DhcpV4Reply::Ack(l))) => {
                     self.done(*l)?;
                     return Ok(());

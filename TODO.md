@@ -5,7 +5,7 @@
 - [x] Generate a new transaction ID for each new DHCPv4 message exchange.
       The current client reuses one `xid` for Discover, Request, Renew,
       Rebind, and Release.
-- [ ] Validate that DHCPOFFER and DHCPACK replies match the client's
+- [x] Validate that DHCPOFFER and DHCPACK replies match the client's
       `chaddr` or client identifier.
 - [x] Split option values longer than 255 octets in `DhcpV4Options::emit()`
       as required by RFC 3396. `get_option_raw()` already splits them, and

@@ -88,6 +88,7 @@ impl DhcpV4Client {
         let dhcp_msg =
             DhcpV4Message::new_discovery(self.xid, &self.config, secs);
         let xid = self.xid;
+        let config = self.config.clone();
         let raw_socket = self.get_raw_socket_or_init().await?;
 
         log::debug!("Sending DHCPDISCOVER");
@@ -100,7 +101,7 @@ impl DhcpV4Client {
         // failing on first DHCP invalid reply
         loop {
             match raw_socket
-                .recv_dhcp_lease(DhcpV4MessageType::Offer, xid)
+                .recv_dhcp_lease(DhcpV4MessageType::Offer, xid, &config)
                 .await
             {
                 Ok(Some(l)) => {
