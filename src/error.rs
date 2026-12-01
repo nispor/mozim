@@ -83,19 +83,51 @@ impl std::fmt::Display for DhcpError {
 
 impl From<std::io::Error> for DhcpError {
     fn from(e: std::io::Error) -> Self {
-        Self::new(ErrorKind::Bug, format!("IO error: {e}"))
+        Self::new(ErrorKind::IoError, format!("I/O error: {e}"))
     }
 }
 
 impl From<std::ffi::NulError> for DhcpError {
     fn from(e: std::ffi::NulError) -> Self {
-        Self::new(ErrorKind::Bug, format!("CString error: {e}"))
+        Self::new(ErrorKind::InvalidArgument, format!("CString error: {e}"))
     }
 }
 
 impl From<std::net::AddrParseError> for DhcpError {
     fn from(e: std::net::AddrParseError) -> Self {
-        Self::new(ErrorKind::Bug, format!("IPv4 address parse error: {e}"))
+        Self::new(
+            ErrorKind::InvalidArgument,
+            format!("Address parse error: {e}"),
+        )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn io_errors_keep_io_kind() {
+        let error = std::io::Error::other("test");
+        let error = DhcpError::from(error);
+
+        assert_eq!(error.kind(), ErrorKind::IoError);
+    }
+
+    #[test]
+    fn nul_errors_are_argument_errors() {
+        let error = std::ffi::CString::new("a\0b").unwrap_err();
+        let error = DhcpError::from(error);
+
+        assert_eq!(error.kind(), ErrorKind::InvalidArgument);
+    }
+
+    #[test]
+    fn address_parse_errors_are_argument_errors() {
+        let error = "not-an-address".parse::<std::net::IpAddr>().unwrap_err();
+        let error = DhcpError::from(error);
+
+        assert_eq!(error.kind(), ErrorKind::InvalidArgument);
     }
 }
 
