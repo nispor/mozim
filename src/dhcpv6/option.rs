@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{cmp::Ordering, collections::HashMap, net::Ipv6Addr};
+use std::{
+    cmp::Ordering,
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    net::Ipv6Addr,
+};
 
 use crate::{
     Buffer, BufferMut, DhcpError, DhcpV6Duid, DhcpV6OptionIaAddr,
@@ -131,7 +136,7 @@ const DNS_MAX_LABELS: usize = 128;
 // bits are set, the octet is a compression pointer (section 4.1.4).
 const DNS_LABEL_LENGTH_MASK: u8 = 0xC0;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub enum DhcpV6OptionCode {
     #[default]
@@ -152,6 +157,20 @@ pub enum DhcpV6OptionCode {
     DomainList,
     NtpServer,
     Other(u16),
+}
+
+impl PartialEq for DhcpV6OptionCode {
+    fn eq(&self, other: &Self) -> bool {
+        u16::from(*self) == u16::from(*other)
+    }
+}
+
+impl Eq for DhcpV6OptionCode {}
+
+impl Hash for DhcpV6OptionCode {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        u16::from(*self).hash(state);
+    }
 }
 
 impl From<DhcpV6OptionCode> for u16 {
@@ -923,6 +942,20 @@ mod test {
             .join()
             .unwrap()
             .expect("DhcpV6Options::parse() failed on malformed data")
+    }
+
+    #[test]
+    fn option_code_other_uses_numeric_identity() {
+        assert_eq!(DhcpV6OptionCode::ClientId, DhcpV6OptionCode::Other(1));
+        assert_eq!(
+            DhcpV6OptionCode::ClientId.cmp(&DhcpV6OptionCode::Other(1)),
+            Ordering::Equal
+        );
+
+        let mut codes = HashMap::new();
+        codes.insert(DhcpV6OptionCode::ClientId, ());
+        codes.insert(DhcpV6OptionCode::Other(1), ());
+        assert_eq!(codes.len(), 1);
     }
 
     #[test]

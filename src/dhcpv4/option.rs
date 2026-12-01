@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{cmp::Ordering, collections::HashMap, net::Ipv4Addr};
+use std::{
+    cmp::Ordering,
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    net::Ipv4Addr,
+};
 
 use super::msg::DhcpV4MessageType;
 use crate::{Buffer, BufferMut, DhcpError, ErrorContext, ErrorKind};
 
 /// DHCPv4 Option code(u8) defined by RFC 2132
-#[derive(Debug, PartialEq, Clone, Copy, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 pub enum DhcpV4OptionCode {
     Pad,
     End,
@@ -58,6 +63,20 @@ const CODE_CLIENT_IDENTIFIER: u8 = 61;
 const CODE_DOMAIN_SEARCH: u8 = 119;
 const CODE_CLASSLESS_STATIC_ROUTE: u8 = 121;
 const CODE_END: u8 = 255;
+
+impl PartialEq for DhcpV4OptionCode {
+    fn eq(&self, other: &Self) -> bool {
+        u8::from(*self) == u8::from(*other)
+    }
+}
+
+impl Eq for DhcpV4OptionCode {}
+
+impl Hash for DhcpV4OptionCode {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        u8::from(*self).hash(state);
+    }
+}
 
 impl From<DhcpV4OptionCode> for u8 {
     fn from(v: DhcpV4OptionCode) -> u8 {
@@ -1002,6 +1021,20 @@ mod test {
 
     fn parse_options(raw: &[u8]) -> DhcpV4Options {
         DhcpV4Options::parse_with_overload(raw, &[], &[]).0
+    }
+
+    #[test]
+    fn option_code_other_uses_numeric_identity() {
+        assert_eq!(DhcpV4OptionCode::SubnetMask, DhcpV4OptionCode::Other(1));
+        assert_eq!(
+            DhcpV4OptionCode::SubnetMask.cmp(&DhcpV4OptionCode::Other(1)),
+            Ordering::Equal
+        );
+
+        let mut codes = HashMap::new();
+        codes.insert(DhcpV4OptionCode::SubnetMask, ());
+        codes.insert(DhcpV4OptionCode::Other(1), ());
+        assert_eq!(codes.len(), 1);
     }
 
     #[test]
