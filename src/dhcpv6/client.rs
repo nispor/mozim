@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::{
     msg::{DhcpV6Message, DhcpV6MessageType},
     socket::DhcpUdpV6Socket,
+    DEFAULT_SOL_MAX_RT,
 };
 use crate::{
     DhcpError, DhcpTimer, DhcpV6Config, DhcpV6Lease, DhcpV6Mode, DhcpV6State,
@@ -45,6 +46,9 @@ pub struct DhcpV6Client {
     pub(crate) retransmit_count: u32,
     pub(crate) trans_begin_time: Instant,
     pub(crate) retransmit_timeout: Duration,
+    /// Maximum retransmission timeout for Solicit, from SOL_MAX_RT
+    /// (RFC 8415 section 21.24).
+    pub(crate) sol_max_rt: Duration,
     pub(crate) t1_timer: Option<DhcpTimer>,
     pub(crate) t2_timer: Option<DhcpTimer>,
     pub(crate) valid_timer: Option<DhcpTimer>,
@@ -97,6 +101,7 @@ impl DhcpV6Client {
             retransmit_count: Default::default(),
             trans_begin_time: Instant::now(),
             retransmit_timeout: Duration::new(0, 0),
+            sol_max_rt: DEFAULT_SOL_MAX_RT,
             t1_timer: Default::default(),
             t2_timer: Default::default(),
             valid_timer: Default::default(),
@@ -219,7 +224,16 @@ impl DhcpV6Client {
 
     pub fn done(&mut self, lease: DhcpV6Lease) -> Result<(), DhcpError> {
         let mut lease = lease;
+        // A server may include SOL_MAX_RT in the Advertise but not repeat
+        // it in the Reply.  Preserve the value learned during Solicit.
+        if lease.sol_max_rt.is_none() {
+            lease.sol_max_rt =
+                self.pending_lease.as_ref().and_then(|l| l.sol_max_rt);
+        }
         lease.sanitize_lease()?;
+        if let Some(sol_max_rt) = lease.sol_max_rt {
+            self.sol_max_rt = Duration::from_secs(sol_max_rt.into());
+        }
         self.set_lease_timer(&lease)?;
         self.reset_retransmit_counters();
         self.timeout_timer = None;
@@ -375,5 +389,16 @@ mod test {
         let cli = DhcpV6Client::init(config, None).await.unwrap();
 
         assert!(!cli.config.duid.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_done_applies_sol_max_rt() {
+        let mut lease = manual_lease();
+        lease.sol_max_rt = Some(120);
+        let mut cli = test_client().await;
+
+        cli.done(lease).unwrap();
+
+        assert_eq!(cli.sol_max_rt, Duration::from_secs(120));
     }
 }

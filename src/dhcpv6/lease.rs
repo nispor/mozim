@@ -37,6 +37,9 @@ pub struct DhcpV6Lease {
     /// DNS recursive name servers from OPTION_DNS_SERVERS (RFC 3646)
     /// in server preference order.
     pub dns_srvs: Vec<Ipv6Addr>,
+    /// Value of OPTION_SOL_MAX_RT (RFC 8415 section 21.24), when the
+    /// server provided a valid value.
+    pub sol_max_rt: Option<u32>,
     dhcp_opts: DhcpV6Options,
 }
 
@@ -59,6 +62,7 @@ impl Default for DhcpV6Lease {
             ntp_srvs: Vec::new(),
             domain_list: Vec::new(),
             dns_srvs: Vec::new(),
+            sol_max_rt: None,
         }
     }
 }
@@ -238,6 +242,18 @@ impl DhcpV6Lease {
             msg.options.get_first(DhcpV6OptionCode::DnsServers)
         {
             ret.dns_srvs = srvs.clone();
+        }
+        if let Some(DhcpV6Option::Unknown(opt)) =
+            msg.options.get_first(DhcpV6OptionCode::Other(82))
+        {
+            if let Ok(raw) = <[u8; 4]>::try_from(opt.raw.as_slice()) {
+                let value = u32::from_be_bytes(raw);
+                // RFC 8415 section 21.24: values outside 60..=86400
+                // must be ignored.
+                if (60..=86400).contains(&value) {
+                    ret.sol_max_rt = Some(value);
+                }
+            }
         }
         if let Some(DhcpV6Option::StatusCode(v)) =
             msg.options.get_first(DhcpV6OptionCode::StatusCode)
@@ -502,6 +518,29 @@ mod test {
                 Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0x54),
             ]
         );
+    }
+
+    #[test]
+    fn lease_reads_sol_max_rt() {
+        for (value, expected) in [
+            (59u32, None),
+            (60, Some(60)),
+            (86400, Some(86400)),
+            (86401, None),
+        ] {
+            let client_duid = DhcpV6Duid::Raw(vec![1]);
+            let mut msg = valid_reply_msg(&client_duid);
+            msg.options.insert(DhcpV6Option::Unknown(
+                crate::DhcpV6OptionUnknown {
+                    code: 82,
+                    raw: value.to_be_bytes().to_vec(),
+                },
+            ));
+
+            let lease = DhcpV6Lease::new_from_msg(&msg, &client_duid).unwrap();
+
+            assert_eq!(lease.sol_max_rt, expected, "SOL_MAX_RT {value}");
+        }
     }
 
     fn valid_reply_msg(client_duid: &DhcpV6Duid) -> DhcpV6Message {

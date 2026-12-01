@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::time::Duration;
+
+/// Default SOL_MAX_RT from RFC 8415 section 7.6.
+pub(crate) const DEFAULT_SOL_MAX_RT: Duration = Duration::from_secs(3600);
+
 mod client;
 mod config;
 mod duid;

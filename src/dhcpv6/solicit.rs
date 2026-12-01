@@ -15,7 +15,6 @@ use crate::{
 // RFC 8415 section 7.6 Transmission and Retransmission Parameters
 const SOL_MAX_DELAY_MS: u64 = 1000; // SOL_MAX_DELAY in milliseconds
 const SOL_TIMEOUT: Duration = Duration::from_secs(1);
-const SOL_MAX_RT: Duration = Duration::from_secs(3600);
 
 impl DhcpV6Client {
     fn gen_solicit_wait_time(&self) -> Option<Duration> {
@@ -24,7 +23,7 @@ impl DhcpV6Client {
             self.retransmit_count,
             self.retransmit_timeout,
             SOL_TIMEOUT,
-            SOL_MAX_RT,
+            self.sol_max_rt,
             0,
             Duration::new(0, 0),
         )
