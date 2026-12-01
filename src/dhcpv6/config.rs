@@ -34,6 +34,16 @@ pub enum DhcpV6Mode {
     //Stateless,
 }
 
+impl DhcpV6Mode {
+    pub(crate) fn ia_type(&self) -> DhcpV6IaType {
+        match self {
+            Self::NonTemporaryAddresses => DhcpV6IaType::NonTemporaryAddresses,
+            Self::TemporaryAddresses => DhcpV6IaType::TemporaryAddresses,
+            Self::PrefixDelegation(_) => DhcpV6IaType::PrefixDelegation,
+        }
+    }
+}
+
 impl std::fmt::Display for DhcpV6Mode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
