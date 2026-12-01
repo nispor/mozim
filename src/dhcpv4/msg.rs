@@ -7,8 +7,8 @@ use super::{
     socket::{CLIENT_PORT, SERVER_PORT},
 };
 use crate::{
-    mac::BROADCAST_MAC_ADDRESS, Buffer, BufferMut, DhcpError, DhcpV4Config,
-    DhcpV4Lease, DhcpV4Option, DhcpV4OptionCode, ErrorContext, ErrorKind,
+    Buffer, BufferMut, DhcpError, DhcpV4Config, DhcpV4Lease, DhcpV4Option,
+    DhcpV4OptionCode, ErrorContext, ErrorKind, mac::BROADCAST_MAC_ADDRESS,
 };
 
 const DEFAULT_TTL: u8 = 128;
@@ -696,10 +696,11 @@ mod test {
 
         let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
 
-        assert!(msg
-            .options
-            .get(DhcpV4OptionCode::ParameterRequestList)
-            .is_none());
+        assert!(
+            msg.options
+                .get(DhcpV4OptionCode::ParameterRequestList)
+                .is_none()
+        );
     }
 
     #[test]
@@ -735,10 +736,11 @@ mod test {
         );
         // dnsmasq zeroes ciaddr when the Requested IP Address option is
         // present and then silently drops the RELEASE.
-        assert!(msg
-            .options
-            .get(DhcpV4OptionCode::RequestedIpAddress)
-            .is_none());
+        assert!(
+            msg.options
+                .get(DhcpV4OptionCode::RequestedIpAddress)
+                .is_none()
+        );
         assert_eq!(
             DhcpV4Message::parse(&msg.to_dhcp_packet().unwrap())
                 .unwrap()
@@ -778,10 +780,11 @@ mod test {
             Some(&DhcpV4Option::RequestedIpAddress(lease.yiaddr))
         );
         assert_eq!(msg.ciaddr, Ipv4Addr::UNSPECIFIED);
-        assert!(msg
-            .options
-            .get(DhcpV4OptionCode::ServerIdentifier)
-            .is_none());
+        assert!(
+            msg.options
+                .get(DhcpV4OptionCode::ServerIdentifier)
+                .is_none()
+        );
     }
 
     #[test]
@@ -858,14 +861,16 @@ mod test {
             let msg =
                 DhcpV4Message::parse(&msg.to_dhcp_packet().unwrap()).unwrap();
             assert_eq!(msg.ciaddr, lease.yiaddr);
-            assert!(msg
-                .options
-                .get(DhcpV4OptionCode::ServerIdentifier)
-                .is_none());
-            assert!(msg
-                .options
-                .get(DhcpV4OptionCode::RequestedIpAddress)
-                .is_none());
+            assert!(
+                msg.options
+                    .get(DhcpV4OptionCode::ServerIdentifier)
+                    .is_none()
+            );
+            assert!(
+                msg.options
+                    .get(DhcpV4OptionCode::RequestedIpAddress)
+                    .is_none()
+            );
             assert_eq!(
                 msg.options.get(DhcpV4OptionCode::ParameterRequestList),
                 Some(&DhcpV4Option::ParameterRequestList(
@@ -918,17 +923,19 @@ mod test {
         // RFC 2132 9.14: the minimum Client Identifier length is 2.
         let mut config = DhcpV4Config::new("eth1");
         let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
-        assert!(msg
-            .options
-            .get(DhcpV4OptionCode::ClientIdentifier)
-            .is_none());
+        assert!(
+            msg.options
+                .get(DhcpV4OptionCode::ClientIdentifier)
+                .is_none()
+        );
 
         config.set_client_id(1, &[]);
         let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
-        assert!(msg
-            .options
-            .get(DhcpV4OptionCode::ClientIdentifier)
-            .is_none());
+        assert!(
+            msg.options
+                .get(DhcpV4OptionCode::ClientIdentifier)
+                .is_none()
+        );
 
         config.set_client_id(1, &[0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
         let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);

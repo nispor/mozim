@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use super::env::{
-    add_proxy_neighbour, init_log, set_client_nic_down, with_dhcp_env,
-    TEST_NIC_CLI, TEST_PROXY_IP1, TEST_PROXY_MAC1,
+    TEST_NIC_CLI, TEST_PROXY_IP1, TEST_PROXY_MAC1, add_proxy_neighbour,
+    init_log, set_client_nic_down, with_dhcp_env,
 };
 use crate::{DhcpTimer, DhcpV4Client, DhcpV4Config, DhcpV4Lease, DhcpV4State};
 

@@ -7,8 +7,8 @@ use super::{
     option::{DhcpV4ClasslessRoutes, DhcpV4Options},
 };
 use crate::{
-    DhcpError, DhcpV4ClasslessRoute, DhcpV4Option, DhcpV4OptionCode, ErrorKind,
-    ETH_ALEN,
+    DhcpError, DhcpV4ClasslessRoute, DhcpV4Option, DhcpV4OptionCode, ETH_ALEN,
+    ErrorKind,
 };
 
 #[derive(Debug, PartialEq, Clone)]

@@ -3,10 +3,10 @@
 use std::time::{Duration, Instant};
 
 use super::{
+    DEFAULT_SOL_MAX_RT,
     msg::{DhcpV6Message, DhcpV6MessageType},
     socket::DhcpUdpV6Socket,
     time::gen_retransmit_time,
-    DEFAULT_SOL_MAX_RT,
 };
 use crate::{
     DhcpError, DhcpTimer, DhcpV6Config, DhcpV6Lease, DhcpV6Mode, DhcpV6Option,

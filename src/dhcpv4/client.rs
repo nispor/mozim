@@ -3,12 +3,12 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    socket::{get_neighbour_mac, DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Socket},
     DhcpV4Message,
+    socket::{DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Socket, get_neighbour_mac},
 };
 use crate::{
-    mac::BROADCAST_MAC_ADDRESS, DhcpError, DhcpTimer, DhcpV4Config,
-    DhcpV4Lease, DhcpV4State, ErrorKind,
+    DhcpError, DhcpTimer, DhcpV4Config, DhcpV4Lease, DhcpV4State, ErrorKind,
+    mac::BROADCAST_MAC_ADDRESS,
 };
 
 /// DHCPv4 Client

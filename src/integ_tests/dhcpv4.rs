@@ -2,17 +2,17 @@
 
 use std::net::Ipv4Addr;
 
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 use super::env::{
-    init_log, set_client_ip, start_dhcp_server, with_dhcp_env,
-    with_dhcp_env_no_server, with_udhcpd_env, DhcpV4Sniffer, FOO1_HOSTNAME,
-    FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID, TEST_CLS_DST, TEST_CLS_DST_LEN,
-    TEST_CLS_RT_ADDR, TEST_DHCP_SRV_ADDR, TEST_NIC_CLI,
+    DhcpV4Sniffer, FOO1_HOSTNAME, FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID,
+    TEST_CLS_DST, TEST_CLS_DST_LEN, TEST_CLS_RT_ADDR, TEST_DHCP_SRV_ADDR,
+    TEST_NIC_CLI, init_log, set_client_ip, start_dhcp_server, with_dhcp_env,
+    with_dhcp_env_no_server, with_udhcpd_env,
 };
 use crate::{
-    dhcpv4::InitMode, DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config,
-    DhcpV4Lease, DhcpV4MessageType, DhcpV4State,
+    DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config, DhcpV4Lease,
+    DhcpV4MessageType, DhcpV4State, dhcpv4::InitMode,
 };
 
 const FOO2_HOSTNAME: &str = "foo2";

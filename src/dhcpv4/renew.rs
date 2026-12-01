@@ -3,8 +3,8 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use super::{
-    socket::DhcpV4Reply, time::MIN_REBIND_RENEW_WAIT_TIME, DhcpV4Message,
-    DhcpV4Socket,
+    DhcpV4Message, DhcpV4Socket, socket::DhcpV4Reply,
+    time::MIN_REBIND_RENEW_WAIT_TIME,
 };
 use crate::{DhcpError, DhcpV4Client, DhcpV4Config, DhcpV4State, ErrorKind};
 

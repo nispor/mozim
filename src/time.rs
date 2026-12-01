@@ -10,7 +10,7 @@ use nix::sys::{
     },
 };
 
-use crate::{register_owned_fd, DhcpError, ErrorKind};
+use crate::{DhcpError, ErrorKind, register_owned_fd};
 
 /// Timer depend on CLOCK_BOOTTIME so it continue ticks when system
 /// sleeps/hibernates.

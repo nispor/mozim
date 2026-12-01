@@ -1050,10 +1050,10 @@ mod test {
 
     #[test]
     fn test_parse_classless_route_reject_prefix_over_32() {
-        assert!(DhcpV4ClasslessRoutes::parse(&[
-            33, 203, 0, 113, 192, 0, 2, 40
-        ])
-        .is_err());
+        assert!(
+            DhcpV4ClasslessRoutes::parse(&[33, 203, 0, 113, 192, 0, 2, 40])
+                .is_err()
+        );
     }
 
     #[test]

@@ -480,8 +480,8 @@ mod test {
 
     use super::*;
     use crate::{
-        dhcpv6::msg::DhcpV6MessageType, DhcpV6OptionIaAddr, DhcpV6OptionIaNa,
-        DhcpV6OptionIaPd, DhcpV6OptionIaPrefix,
+        DhcpV6OptionIaAddr, DhcpV6OptionIaNa, DhcpV6OptionIaPd,
+        DhcpV6OptionIaPrefix, dhcpv6::msg::DhcpV6MessageType,
     };
 
     fn lease_from_iana(

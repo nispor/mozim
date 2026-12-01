@@ -3,8 +3,8 @@
 use std::time::{Duration, SystemTime};
 
 use crate::{
-    buffer::{Buffer, BufferMut},
     DhcpError, ErrorContext, ErrorKind,
+    buffer::{Buffer, BufferMut},
 };
 
 #[derive(Debug, Clone)]
