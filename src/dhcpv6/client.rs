@@ -60,6 +60,12 @@ impl DhcpV6Client {
         if config.need_resolve() {
             config.resolve().await?;
         }
+        // RFC 8415 section 21.2: every client message carries a Client
+        // Identifier option containing a DUID.  `resolve()` initializes
+        // it, but it is also required when the caller supplied the
+        // interface index and link-local address manually, in which case
+        // `need_resolve()` is false.
+        config.get_duid_or_init();
 
         let state = if lease.is_some() {
             // TODO(Gris Ge): We need to check whether the lease still valid,
@@ -352,5 +358,19 @@ mod test {
         );
         assert!(cli.t1_timer.is_none());
         assert!(cli.t2_timer.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_initializes_duid_without_resolve() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+        assert!(config.duid.is_empty());
+
+        let cli = DhcpV6Client::init(config, None).await.unwrap();
+
+        assert!(!cli.config.duid.is_empty());
     }
 }
