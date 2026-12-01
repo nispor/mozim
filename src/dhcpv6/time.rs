@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{DhcpError, DhcpTimer, DhcpV6Client, DhcpV6Lease, DhcpV6Mode};
+use crate::{DhcpError, DhcpTimer, DhcpV6Client, DhcpV6Lease};
 
 // RFC 8415 section 15.  Reliability of Client-Initiated Message Exchanges
 //  RT      Retransmission timeout
@@ -50,21 +50,17 @@ impl DhcpV6Client {
         &mut self,
         lease: &DhcpV6Lease,
     ) -> Result<(), DhcpError> {
-        if self.config.mode != DhcpV6Mode::TemporaryAddresses {
-            log::info!("Setting timer for T1: {} seconds", lease.t1_sec);
-            log::info!("Setting timer for T2: {} seconds", lease.t2_sec);
-            self.t1_timer =
-                Some(DhcpTimer::new(Duration::from_secs(lease.t1_sec.into()))?);
-            self.t2_timer =
-                Some(DhcpTimer::new(Duration::from_secs(lease.t2_sec.into()))?);
-        }
-        log::info!(
-            "Setting timer for lease valid: {} seconds",
-            lease.valid_time_sec
-        );
-        self.valid_timer = Some(DhcpTimer::new(Duration::from_secs(
-            lease.valid_time_sec.into(),
-        ))?);
+        // When a cached lease is restored, its remaining lifetimes are
+        // shorter than the values originally received from the server.
+        let t1 = lease.remaining_t1_time();
+        let t2 = lease.remaining_t2_time();
+        let valid = lease.remaining_valid_time();
+        log::info!("Setting timer for T1: {t1:?}");
+        log::info!("Setting timer for T2: {t2:?}");
+        log::info!("Setting timer for lease valid: {valid:?}");
+        self.t1_timer = Some(DhcpTimer::new(t1)?);
+        self.t2_timer = Some(DhcpTimer::new(t2)?);
+        self.valid_timer = Some(DhcpTimer::new(valid)?);
         Ok(())
     }
 }

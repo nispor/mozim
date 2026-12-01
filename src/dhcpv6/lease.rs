@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{net::Ipv6Addr, time::Duration};
+use std::{
+    net::Ipv6Addr,
+    time::{Duration, SystemTime},
+};
 
 use super::{msg::DhcpV6Message, option::DhcpV6Options};
 use crate::{
@@ -40,6 +43,11 @@ pub struct DhcpV6Lease {
     /// Value of OPTION_SOL_MAX_RT (RFC 8415 section 21.24), when the
     /// server provided a valid value.
     pub sol_max_rt: Option<u32>,
+    /// Wall-clock time when the lease was received from the server.
+    ///
+    /// Used to calculate the remaining lifetimes when a cached lease is
+    /// handed back to [super::DhcpV6Client::init()].
+    pub(crate) acquired_at: Option<SystemTime>,
     dhcp_opts: DhcpV6Options,
 }
 
@@ -63,6 +71,7 @@ impl Default for DhcpV6Lease {
             domain_list: Vec::new(),
             dns_srvs: Vec::new(),
             sol_max_rt: None,
+            acquired_at: None,
         }
     }
 }
@@ -76,6 +85,35 @@ impl DhcpV6Lease {
         self.dhcp_opts.get_data_raw(code)
     }
 
+    /// Time elapsed since the lease was received from the server.
+    ///
+    /// Returns zero for a manually constructed lease without an
+    /// acquisition timestamp.
+    pub(crate) fn elapsed_since_acquisition(&self) -> Duration {
+        self.acquired_at
+            .and_then(|acquired_at| {
+                SystemTime::now().duration_since(acquired_at).ok()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn remaining_valid_time(&self) -> Duration {
+        self.remaining_time(self.valid_time_sec)
+    }
+
+    pub(crate) fn remaining_t1_time(&self) -> Duration {
+        self.remaining_time(self.t1_sec)
+    }
+
+    pub(crate) fn remaining_t2_time(&self) -> Duration {
+        self.remaining_time(self.t2_sec)
+    }
+
+    fn remaining_time(&self, seconds: u32) -> Duration {
+        Duration::from_secs(seconds.into())
+            .saturating_sub(self.elapsed_since_acquisition())
+    }
+
     pub(crate) fn new_from_msg(
         msg: &DhcpV6Message,
         expected_cli_duid: &DhcpV6Duid,
@@ -85,6 +123,7 @@ impl DhcpV6Lease {
         let mut ret = Self {
             xid: msg.xid(),
             dhcp_opts: msg.options.clone(),
+            acquired_at: Some(SystemTime::now()),
             ..Default::default()
         };
         // RFC 8415 sections 16.3 and 16.10: a client must discard an

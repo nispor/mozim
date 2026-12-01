@@ -19,7 +19,7 @@
 
 - [x] Retransmit DHCPv6 Release messages and wait for a Reply, as
       recommended by RFC 8415 section 18.2.7.
-- [ ] Validate a cached lease before entering Renew in
+- [x] Validate a cached lease before entering Renew in
       `DhcpV6Client::init()`. RFC 8415 section 18.2.4 forbids renewing
       addresses that are no longer valid.
 - [x] Reject `DhcpV6Mode::PrefixDelegation(len)` when `len > 128` instead

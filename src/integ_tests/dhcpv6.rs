@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::net::Ipv6Addr;
+use std::{
+    net::Ipv6Addr,
+    time::{Duration, SystemTime},
+};
 
 use super::env::{init_log, with_dhcp_env, FOO1_STATIC_IPV6, TEST_NIC_CLI};
 use crate::{DhcpV6Client, DhcpV6Config, DhcpV6Lease, DhcpV6Mode, DhcpV6State};
@@ -41,6 +44,100 @@ fn test_dhcpv6() {
                 ]
             );
         }
+    })
+}
+
+#[test]
+fn test_dhcpv6_init_with_valid_cached_lease_renews() {
+    init_log();
+    with_dhcp_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let config = DhcpV6Config::new(
+                TEST_NIC_CLI,
+                DhcpV6Mode::NonTemporaryAddresses,
+            );
+            let mut cli =
+                DhcpV6Client::init(config.clone(), None).await.unwrap();
+            let lease = loop {
+                if let DhcpV6State::Done(lease) = cli.run().await.unwrap() {
+                    break *lease;
+                }
+            };
+
+            let mut cli = DhcpV6Client::init(config, Some(lease.clone()))
+                .await
+                .unwrap();
+            assert_eq!(cli.state, DhcpV6State::Renew);
+
+            let renewed =
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    loop {
+                        if let DhcpV6State::Done(lease) =
+                            cli.run().await.unwrap()
+                        {
+                            break *lease;
+                        }
+                    }
+                })
+                .await
+                .expect("Timed out renewing cached DHCPv6 lease");
+            assert_eq!(renewed.address, lease.address);
+            cli.release(&renewed).await.unwrap();
+        });
+    })
+}
+
+#[test]
+fn test_dhcpv6_init_with_expired_cached_lease_solicits() {
+    init_log();
+    with_dhcp_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let config = DhcpV6Config::new(
+                TEST_NIC_CLI,
+                DhcpV6Mode::NonTemporaryAddresses,
+            );
+            let mut cli =
+                DhcpV6Client::init(config.clone(), None).await.unwrap();
+            let mut lease = loop {
+                if let DhcpV6State::Done(lease) = cli.run().await.unwrap() {
+                    break *lease;
+                }
+            };
+            assert_ne!(lease.valid_time_sec, 0);
+            lease.acquired_at = SystemTime::now().checked_sub(
+                Duration::from_secs(u64::from(lease.valid_time_sec) + 1),
+            );
+
+            let mut cli =
+                DhcpV6Client::init(config, Some(lease)).await.unwrap();
+            assert_eq!(cli.state, DhcpV6State::Solicit);
+
+            let new_lease =
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    loop {
+                        if let DhcpV6State::Done(lease) =
+                            cli.run().await.unwrap()
+                        {
+                            break *lease;
+                        }
+                    }
+                })
+                .await
+                .expect("Timed out acquiring a new DHCPv6 lease");
+            cli.release(&new_lease).await.unwrap();
+        });
     })
 }
 
