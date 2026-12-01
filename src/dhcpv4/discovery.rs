@@ -12,6 +12,7 @@ impl DhcpV4Client {
         // RFC 2131 section 2: `secs` is the number of seconds elapsed
         // since the client began address acquisition. Start a new counter
         // for every new acquisition process.
+        self.new_xid();
         self.start_trans_timer();
         self.discovery_secs = None;
         // RFC 2131 4.4.1 Initialization and allocation of network address

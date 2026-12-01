@@ -26,6 +26,7 @@ impl DhcpV4Client {
     // `REBOOT_MAX_RETRY_COUNT` retransmissions, we drop the cached lease and
     // restart the acquisition process from INIT state (DHCPDISCOVER).
     pub(crate) async fn reboot(&mut self) -> Result<(), DhcpError> {
+        self.new_xid();
         loop {
             let max_wait_time = self.discovery_max_wait_time();
 
