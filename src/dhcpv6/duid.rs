@@ -7,7 +7,7 @@ use crate::{
     DhcpError, ErrorContext, ErrorKind,
 };
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum DhcpV6Duid {
     /// DUID Based on Link-Layer Address Plus Time
@@ -21,6 +21,14 @@ pub enum DhcpV6Duid {
     /// Opaque byte array
     Raw(Vec<u8>),
 }
+
+impl PartialEq for DhcpV6Duid {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_bytes() == other.to_bytes()
+    }
+}
+
+impl Eq for DhcpV6Duid {}
 
 impl Default for DhcpV6Duid {
     /// Generate a random fallback DUID.
@@ -413,6 +421,17 @@ mod test {
             )
         );
         assert_eq!(duid.to_bytes(), raw);
+    }
+
+    #[test]
+    fn duid_equality_uses_encoded_bytes() {
+        let raw: &[u8] =
+            &[0x00, 0x03, 0x00, 0x01, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
+        let parsed = DhcpV6Duid::from_bytes(raw);
+        let opaque = DhcpV6Duid::Raw(raw.to_vec());
+
+        assert_eq!(parsed, opaque);
+        assert_eq!(parsed.to_bytes(), opaque.to_bytes());
     }
 
     #[test]

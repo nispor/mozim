@@ -872,6 +872,19 @@ mod test {
     }
 
     #[test]
+    fn new_from_msg_accepts_opaque_client_identifier() {
+        let raw_duid =
+            vec![0x00, 0x03, 0x00, 0x01, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
+        let client_duid = DhcpV6Duid::from_bytes(&raw_duid);
+        let expected_duid = DhcpV6Duid::Raw(raw_duid.clone());
+        let msg = valid_reply_msg(&client_duid);
+
+        let lease = lease_from_iana(&msg, &expected_duid).unwrap();
+
+        assert_eq!(lease.cli_duid.to_bytes(), raw_duid);
+    }
+
+    #[test]
     fn new_from_msg_accepts_matching_reply_identifiers() {
         let client_duid = DhcpV6Duid::Raw(vec![1]);
         let msg = valid_reply_msg(&client_duid);
