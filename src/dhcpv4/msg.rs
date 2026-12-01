@@ -112,6 +112,7 @@ pub(crate) struct DhcpV4Message {
 }
 
 const BOOTREQUEST: u8 = 1;
+const BOOTREPLY: u8 = 2;
 const ARP_HW_TYPE_ETHERNET: u8 = 1;
 const HW_ADDR_LEN_ETHERNET: u8 = 6;
 const DHCPV4_MAGIC_COOKIE: [u8; 4] = [99u8, 130, 83, 99];
@@ -481,6 +482,12 @@ impl DhcpV4Message {
                     None
                 }
             })
+    }
+
+    /// Whether this message is a BOOTREPLY, as required for every
+    /// message sent from a DHCP server to a client (RFC 2131 section 3).
+    pub(crate) fn is_bootreply(&self) -> bool {
+        self.op == BOOTREPLY
     }
 
     pub(crate) fn lease(&self) -> Option<DhcpV4Lease> {

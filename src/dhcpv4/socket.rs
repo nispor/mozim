@@ -64,6 +64,13 @@ pub(crate) trait DhcpV4Socket {
             } else {
                 DhcpV4Message::parse(&buffer)?
             };
+            if !reply_dhcp_msg.is_bootreply() {
+                log::debug!(
+                    "Dropping DHCP message due to unexpected op field {}",
+                    reply_dhcp_msg.op
+                );
+                return Ok(None);
+            }
             let message_type = if let Some(t) = reply_dhcp_msg.message_type() {
                 t
             } else {
@@ -119,6 +126,13 @@ pub(crate) trait DhcpV4Socket {
             } else {
                 DhcpV4Message::parse(&buffer)?
             };
+            if !reply_dhcp_msg.is_bootreply() {
+                log::debug!(
+                    "Dropping DHCP message due to unexpected op field {}",
+                    reply_dhcp_msg.op
+                );
+                return Ok(None);
+            }
             let message_type = if let Some(t) = reply_dhcp_msg.message_type() {
                 t
             } else {
@@ -437,6 +451,7 @@ mod test {
     async fn test_recv_dhcp_reply_recognizes_nak() {
         let xid = 0x1234_5678;
         let mut msg = DhcpV4Message {
+            op: 2,
             xid,
             ..Default::default()
         };
