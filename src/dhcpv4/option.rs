@@ -256,6 +256,17 @@ impl DhcpV4Option {
                 ),
             ));
         }
+        // RFC 2132 section 9.8: minimum length of the Parameter Request
+        // List option is 1 octet.
+        if code == DhcpV4OptionCode::ParameterRequestList && len == 0 {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                format!(
+                    "Invalid DHCPv4 option {} length 0, should be at least 1",
+                    u8::from(code)
+                ),
+            ));
+        }
 
         Ok(match code {
             DhcpV4OptionCode::Pad => Self::Pad,
@@ -1134,6 +1145,7 @@ mod test {
             (53, 2),
             (61, 0),
             (61, 1),
+            (55, 0),
             (50, 3),
             (50, 5),
             (54, 3),
