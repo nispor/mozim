@@ -192,6 +192,52 @@ impl From<u16> for DhcpV6OptionCode {
     }
 }
 
+impl DhcpV6OptionCode {
+    /// Whether this option code is forbidden in an Option Request
+    /// option.
+    ///
+    /// RFC 8415 section 21.7:
+    ///     The Option Request option MUST NOT include the following
+    ///     options: Client Identifier, Server Identifier, IA_NA,
+    ///     IA_TA, IA_PD, IA Address, IA Prefix, Option Request,
+    ///     Elapsed Time, Preference, Relay Message, Authentication,
+    ///     Server Unicast, Status Code, Rapid Commit, User Class,
+    ///     Vendor Class, Interface-Id, Reconfigure Message and
+    ///     Reconfigure Accept.
+    pub(crate) fn is_forbidden_in_oro(self) -> bool {
+        matches!(
+            u16::from(self),
+            OPTION_CLIENTID
+                | OPTION_SERVERID
+                | OPTION_IA_NA
+                | OPTION_IA_TA
+                | OPTION_IAADDR
+                | OPTION_IAPREFIX
+                | OPTION_ORO
+                | OPTION_ELAPSED_TIME
+                | OPTION_PREFERENCE
+                | OPTION_UNICAST
+                | OPTION_STATUS_CODE
+                | OPTION_RAPID_COMMIT
+                | OPTION_IA_PD
+                // OPTION_RELAY_MSG
+                | 9
+                // OPTION_AUTH
+                | 11
+                // OPTION_USER_CLASS
+                | 15
+                // OPTION_VENDOR_CLASS
+                | 16
+                // OPTION_INTERFACE_ID
+                | 18
+                // OPTION_RECONF_MSG
+                | 19
+                // OPTION_RECONF_ACCEPT
+                | 20
+        )
+    }
+}
+
 impl Ord for DhcpV6OptionCode {
     fn cmp(&self, other: &Self) -> Ordering {
         u16::from(*self).cmp(&u16::from(*other))

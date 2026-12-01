@@ -151,9 +151,8 @@ fn new_rebind_msg(
         &config.duid,
         trans_begin_time,
     );
-    ret.options.insert(DhcpV6Option::OptionRequestOption(
-        config.request_opts.clone(),
-    ));
+    ret.options
+        .insert(DhcpV6Option::OptionRequestOption(config.oro_opts()));
     ret.load_lease(lease);
     ret.options.remove(DhcpV6OptionCode::ServerId);
 

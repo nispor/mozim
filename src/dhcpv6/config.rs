@@ -86,8 +86,6 @@ impl Default for DhcpV6Config {
             src_mac: None,
             timeout_sec: 0,
             request_opts: vec![
-                DhcpV6OptionCode::OptionRequestOption,
-                DhcpV6OptionCode::Preference,
                 DhcpV6OptionCode::DnsServers,
                 DhcpV6OptionCode::DomainList,
                 DhcpV6OptionCode::NtpServer,
@@ -222,5 +220,68 @@ impl DhcpV6Config {
         self.request_opts.sort_unstable();
         self.request_opts.dedup();
         self
+    }
+
+    /// DHCP options to be carried in the Option Request option.
+    ///
+    /// RFC 8415 section 21.7 forbids a number of option codes in ORO,
+    /// including OPTION_ORO itself and OPTION_PREFERENCE.  Filter them
+    /// here so that direct modifications of the public `request_opts`
+    /// field cannot produce a message that violates the MUST NOT rule.
+    pub(crate) fn oro_opts(&self) -> Vec<DhcpV6OptionCode> {
+        let mut ret: Vec<DhcpV6OptionCode> = self
+            .request_opts
+            .iter()
+            .copied()
+            .filter(|code| !code.is_forbidden_in_oro())
+            .collect();
+        ret.sort_unstable();
+        ret.dedup();
+        ret
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn default_request_opts_are_valid_for_oro() {
+        let config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        let oro = config.oro_opts();
+        assert!(!oro.contains(&DhcpV6OptionCode::OptionRequestOption));
+        assert!(!oro.contains(&DhcpV6OptionCode::Preference));
+        assert!(oro.contains(&DhcpV6OptionCode::DnsServers));
+        assert!(oro.contains(&DhcpV6OptionCode::DomainList));
+        assert!(oro.contains(&DhcpV6OptionCode::NtpServer));
+    }
+
+    #[test]
+    fn oro_filters_forbidden_option_codes() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config.override_request_dhcp_opts(&[
+            u16::from(DhcpV6OptionCode::ClientId),
+            u16::from(DhcpV6OptionCode::OptionRequestOption),
+            u16::from(DhcpV6OptionCode::Preference),
+            u16::from(DhcpV6OptionCode::ElapsedTime),
+            u16::from(DhcpV6OptionCode::DnsServers),
+        ]);
+        assert_eq!(config.oro_opts(), vec![DhcpV6OptionCode::DnsServers]);
+    }
+
+    #[test]
+    fn oro_filters_direct_forbidden_request_opts() {
+        // `request_opts` is public, so the message construction path must
+        // not trust it to be valid.
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config.request_opts = vec![
+            DhcpV6OptionCode::OptionRequestOption,
+            DhcpV6OptionCode::Preference,
+            DhcpV6OptionCode::DomainList,
+        ];
+        assert_eq!(config.oro_opts(), vec![DhcpV6OptionCode::DomainList]);
     }
 }

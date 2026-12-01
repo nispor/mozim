@@ -150,9 +150,8 @@ fn new_solicit_msg(
         &config.duid,
         trans_begin_time,
     );
-    ret.options.insert(DhcpV6Option::OptionRequestOption(
-        config.request_opts.clone(),
-    ));
+    ret.options
+        .insert(DhcpV6Option::OptionRequestOption(config.oro_opts()));
     match config.mode {
         DhcpV6Mode::NonTemporaryAddresses => {
             ret.options.insert(DhcpV6Option::IANA(DhcpV6OptionIaNa {
