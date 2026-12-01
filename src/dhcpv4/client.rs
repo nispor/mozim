@@ -355,6 +355,7 @@ impl DhcpV4Client {
         self.timeout_timer = None;
         self.trans_start_time = None;
         self.discovery_secs = None;
+        self.retry_count = 0;
         self.error = None;
     }
 
@@ -461,6 +462,16 @@ mod test {
     use std::{net::Ipv4Addr, time::Duration};
 
     use super::*;
+
+    #[test]
+    fn test_clean_up_resets_retry_count() {
+        let mut cli = DhcpV4Client::default();
+        cli.retry_count = 3;
+
+        cli.clean_up();
+
+        assert_eq!(cli.retry_count, 0);
+    }
 
     #[test]
     fn test_timeout_timer_spans_run_calls() {
