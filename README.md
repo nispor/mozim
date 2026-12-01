@@ -43,7 +43,11 @@ cargo run --example mozim_dhcpv6_duid
 
 ## Known issues
 
-* Mozim does not support VLAN interfaces created with `reorder_hdr off`.
+- Mozim does not support VLAN interfaces created with `reorder_hdr off`.
   DHCP over VLAN is only supported with the default `reorder_hdr on`,
   where the kernel strips the VLAN tag before delivering frames to the
   raw socket.
+- Multiple simultaneous `IA_NA`, `IA_TA`, and `IA_PD` bindings are not
+  supported. A client instance currently manages one binding selected by
+  `DhcpV6Mode` and only uses the first matching IA option in server
+  replies.
