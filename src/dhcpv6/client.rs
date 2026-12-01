@@ -5,12 +5,17 @@ use std::time::{Duration, Instant};
 use super::{
     msg::{DhcpV6Message, DhcpV6MessageType},
     socket::DhcpUdpV6Socket,
+    time::gen_retransmit_time,
     DEFAULT_SOL_MAX_RT,
 };
 use crate::{
-    DhcpError, DhcpTimer, DhcpV6Config, DhcpV6Lease, DhcpV6Mode, DhcpV6State,
-    ErrorKind,
+    DhcpError, DhcpTimer, DhcpV6Config, DhcpV6Lease, DhcpV6Mode, DhcpV6Option,
+    DhcpV6OptionCode, DhcpV6OptionStatusCode, DhcpV6State, ErrorKind,
 };
+
+// RFC 8415 section 7.6 transmission parameters for Release.
+const REL_TIMEOUT: Duration = Duration::from_secs(1);
+const REL_MAX_RC: u32 = 4;
 
 /// DHCPv6 Client
 ///
@@ -195,22 +200,101 @@ impl DhcpV6Client {
         &mut self,
         lease: &DhcpV6Lease,
     ) -> Result<(), DhcpError> {
-        // RFC 8415 suggest client do retransmission if no reply from DHCP
-        // server, but still allows client terminate the procedure
-        // early.
-        // TODO(Gris Ge): Wait reply from DHCP server and retry.
         // RFC 8415 section 18.2.7: Release is a new message exchange and
         // requires a fresh transaction ID.
         self.regen_xid();
-        let mut dhcp_msg = DhcpV6Message::new(
-            DhcpV6MessageType::Release,
-            self.xid,
-            &self.config.duid,
-            &Instant::now(),
-        );
-        dhcp_msg.load_lease(lease);
-        let udp_socket = self.get_udp_socket_or_init().await?;
-        udp_socket.send_multicast(&dhcp_msg.emit()).await?;
+        self.trans_begin_time = Instant::now();
+        self.retransmit_count = 0;
+        self.retransmit_timeout = Duration::ZERO;
+        let xid = self.xid;
+        let client_duid = self.config.duid.clone();
+
+        // RFC 8415 section 18.2.7 recommends retransmitting the Release
+        // while no Reply arrives, using REL_TIMEOUT and REL_MAX_RC from
+        // section 7.6.  The exchange is best effort: once the retries are
+        // exhausted, the lease is released from the client's point of view.
+        loop {
+            let Some(retransmit_timeout) = gen_retransmit_time(
+                self.trans_begin_time,
+                self.retransmit_count,
+                self.retransmit_timeout,
+                REL_TIMEOUT,
+                Duration::ZERO,
+                REL_MAX_RC,
+                Duration::ZERO,
+            ) else {
+                log::warn!(
+                    "No Reply for DHCPv6 Release after {REL_MAX_RC} \
+                     retransmissions"
+                );
+                break;
+            };
+            self.retransmit_timeout = retransmit_timeout;
+
+            let mut dhcp_msg = DhcpV6Message::new(
+                DhcpV6MessageType::Release,
+                xid,
+                &client_duid,
+                &self.trans_begin_time,
+            );
+            dhcp_msg.load_lease(lease);
+            let packet = dhcp_msg.emit();
+
+            let udp_socket = self.get_udp_socket_or_init().await?;
+            udp_socket.send_multicast(&packet).await?;
+
+            let reply = tokio::time::timeout(retransmit_timeout, async {
+                loop {
+                    match udp_socket
+                        .recv_dhcp_msg(
+                            DhcpV6MessageType::Reply,
+                            xid,
+                            &client_duid,
+                        )
+                        .await
+                    {
+                        Ok(Some(reply)) => return reply,
+                        Ok(None) => (),
+                        Err(e) => {
+                            log::info!(
+                                "Ignoring invalid DHCPv6 package during \
+                                 Release: {e}"
+                            );
+                        }
+                    }
+                }
+            })
+            .await;
+
+            match reply {
+                Ok(reply) => {
+                    // RFC 8415 section 18.2.10.2: any valid Reply completes
+                    // the Release, including a NoBinding status.
+                    if let Some(DhcpV6Option::StatusCode(status)) =
+                        reply.options.get_first(DhcpV6OptionCode::StatusCode)
+                    {
+                        if status.status != DhcpV6OptionStatusCode::NoBinding
+                            && !status.is_success()
+                        {
+                            log::info!(
+                                "DHCPv6 server replied to Release with {}: {}",
+                                status.status,
+                                status.message
+                            );
+                        }
+                    }
+                    break;
+                }
+                Err(_) => {
+                    log::info!(
+                        "Timeout({}s) on waiting DHCP server Reply for \
+                         Release, retrying",
+                        retransmit_timeout.as_secs()
+                    );
+                    self.retransmit_count += 1;
+                }
+            }
+        }
         self.clean_up();
         Ok(())
     }

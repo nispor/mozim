@@ -5,7 +5,10 @@ use std::net::{Ipv6Addr, SocketAddrV6};
 use tokio::net::UdpSocket;
 
 use super::msg::{DhcpV6Message, DhcpV6MessageType};
-use crate::{DhcpError, DhcpV6Duid, DhcpV6IaType, DhcpV6Lease};
+use crate::{
+    DhcpError, DhcpV6Duid, DhcpV6IaType, DhcpV6Lease, DhcpV6Option,
+    DhcpV6OptionCode,
+};
 
 /// RFC 8415: All_DHCP_Relay_Agents_and_Servers
 const ALL_DHCP_RELAY_AGENTS_AND_SERVERS: Ipv6Addr =
@@ -81,14 +84,12 @@ impl DhcpUdpV6Socket {
         Ok(buffer[..received].to_vec())
     }
 
-    pub(crate) async fn recv_dhcp_lease(
+    pub(crate) async fn recv_dhcp_msg(
         &self,
         expected: DhcpV6MessageType,
         xid: u32,
         client_duid: &DhcpV6Duid,
-        iaid: u32,
-        ia_type: DhcpV6IaType,
-    ) -> Result<Option<DhcpV6Lease>, DhcpError> {
+    ) -> Result<Option<DhcpV6Message>, DhcpError> {
         let buffer: Vec<u8> = self.recv().await?;
         let reply_dhcp_msg = DhcpV6Message::parse(&buffer)?;
         log::trace!("Received DHCPv6 message {reply_dhcp_msg:?}");
@@ -110,6 +111,44 @@ impl DhcpUdpV6Socket {
             );
             return Ok(None);
         }
+        // RFC 8415 section 16.10: a Reply must carry a Server Identifier
+        // and the Client Identifier sent in the original message.
+        if reply_dhcp_msg
+            .options
+            .get_first(DhcpV6OptionCode::ServerId)
+            .is_none()
+        {
+            log::debug!(
+                "Dropping DHCPv6 message due to missing server identifier"
+            );
+            return Ok(None);
+        }
+        match reply_dhcp_msg.options.get_first(DhcpV6OptionCode::ClientId) {
+            Some(DhcpV6Option::ClientId(duid)) if duid == client_duid => (),
+            _ => {
+                log::debug!(
+                    "Dropping DHCPv6 message due to missing or mismatched \
+                     client identifier"
+                );
+                return Ok(None);
+            }
+        }
+        Ok(Some(reply_dhcp_msg))
+    }
+
+    pub(crate) async fn recv_dhcp_lease(
+        &self,
+        expected: DhcpV6MessageType,
+        xid: u32,
+        client_duid: &DhcpV6Duid,
+        iaid: u32,
+        ia_type: DhcpV6IaType,
+    ) -> Result<Option<DhcpV6Lease>, DhcpError> {
+        let Some(reply_dhcp_msg) =
+            self.recv_dhcp_msg(expected, xid, client_duid).await?
+        else {
+            return Ok(None);
+        };
         match DhcpV6Lease::new_from_msg(
             &reply_dhcp_msg,
             client_duid,
