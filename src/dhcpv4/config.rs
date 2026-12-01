@@ -238,19 +238,26 @@ impl DhcpV4Config {
     /// This function will append specified DHCP option to above list.
     pub fn request_extra_dhcp_opts(&mut self, opts: &[u8]) -> &mut Self {
         for opt in opts {
-            self.request_opts.push((*opt).into());
+            let code = DhcpV4OptionCode::from(*opt);
+            if !self.request_opts.contains(&code) {
+                self.request_opts.push(code);
+            }
         }
-        self.request_opts.sort_unstable();
-        self.request_opts.dedup();
         self
     }
 
     /// Specify arbitrary DHCP options to request.
+    ///
+    /// The requested order is preserved because RFC 2132 section 9.8 lets
+    /// the server use the Parameter Request List as a preference order.
     pub fn override_request_dhcp_opts(&mut self, opts: &[u8]) -> &mut Self {
-        self.request_opts =
-            opts.iter().map(|c| DhcpV4OptionCode::from(*c)).collect();
-        self.request_opts.sort_unstable();
-        self.request_opts.dedup();
+        self.request_opts = Vec::new();
+        for opt in opts {
+            let code = DhcpV4OptionCode::from(*opt);
+            if !self.request_opts.contains(&code) {
+                self.request_opts.push(code);
+            }
+        }
         self
     }
 }
@@ -311,6 +318,31 @@ mod test {
         assert_eq!(config.src_mac, Some([0x01, 0x02, 0x2a, 0x2c, 0xf7, 0x04]));
         assert!(DhcpV4Config::new_proxy("eth1", "01:02:2a:2c:f7").is_err());
         assert!(DhcpV4Config::new_proxy("eth1", "0g:02:2a:2c:f7:04").is_err());
+    }
+
+    #[test]
+    fn test_requested_option_order_is_preserved() {
+        let mut config = DhcpV4Config::new("eth1");
+        config.override_request_dhcp_opts(&[3, 1, 3, 6]);
+        assert_eq!(
+            config.request_opts,
+            vec![
+                DhcpV4OptionCode::Router,
+                DhcpV4OptionCode::SubnetMask,
+                DhcpV4OptionCode::DomainNameServer,
+            ]
+        );
+
+        config.request_extra_dhcp_opts(&[42, 1, 6]);
+        assert_eq!(
+            config.request_opts,
+            vec![
+                DhcpV4OptionCode::Router,
+                DhcpV4OptionCode::SubnetMask,
+                DhcpV4OptionCode::DomainNameServer,
+                DhcpV4OptionCode::NtpServers,
+            ]
+        );
     }
 
     #[test]

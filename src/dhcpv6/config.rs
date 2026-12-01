@@ -230,19 +230,25 @@ impl DhcpV6Config {
 
     pub fn request_extra_dhcp_opts(&mut self, opts: &[u16]) -> &mut Self {
         for opt in opts {
-            self.request_opts.push((*opt).into());
+            let code = DhcpV6OptionCode::from(*opt);
+            if !self.request_opts.contains(&code) {
+                self.request_opts.push(code);
+            }
         }
-        self.request_opts.sort_unstable();
-        self.request_opts.dedup();
         self
     }
 
     /// Specify arbitrary DHCP options to request.
+    ///
+    /// The requested order is preserved in the Option Request option.
     pub fn override_request_dhcp_opts(&mut self, opts: &[u16]) -> &mut Self {
-        self.request_opts =
-            opts.iter().map(|c| DhcpV6OptionCode::from(*c)).collect();
-        self.request_opts.sort_unstable();
-        self.request_opts.dedup();
+        self.request_opts = Vec::new();
+        for opt in opts {
+            let code = DhcpV6OptionCode::from(*opt);
+            if !self.request_opts.contains(&code) {
+                self.request_opts.push(code);
+            }
+        }
         self
     }
 
@@ -253,20 +259,18 @@ impl DhcpV6Config {
     /// here so that direct modifications of the public `request_opts`
     /// field cannot produce a message that violates the MUST NOT rule.
     pub(crate) fn oro_opts(&self) -> Vec<DhcpV6OptionCode> {
-        let mut ret: Vec<DhcpV6OptionCode> = self
-            .request_opts
-            .iter()
-            .copied()
-            .filter(|code| !code.is_forbidden_in_oro())
-            .collect();
+        let mut ret = Vec::new();
+        for code in self.request_opts.iter().copied() {
+            if !code.is_forbidden_in_oro() && !ret.contains(&code) {
+                ret.push(code);
+            }
+        }
         // RFC 8415 sections 18.2.1, 18.2.2, 18.2.4 and 18.2.5: the client
         // MUST request the SOL_MAX_RT option in every Solicit, Request,
         // Renew and Rebind message.
         if !ret.contains(&DhcpV6OptionCode::Other(82)) {
             ret.push(DhcpV6OptionCode::Other(82));
         }
-        ret.sort_unstable();
-        ret.dedup();
         ret
     }
 }
@@ -286,6 +290,33 @@ mod test {
         assert!(oro.contains(&DhcpV6OptionCode::DomainList));
         assert!(oro.contains(&DhcpV6OptionCode::NtpServer));
         assert!(oro.contains(&DhcpV6OptionCode::Other(82)));
+    }
+
+    #[test]
+    fn requested_option_order_is_preserved() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config.override_request_dhcp_opts(&[56, 23, 23, 24]);
+        assert_eq!(
+            config.oro_opts(),
+            vec![
+                DhcpV6OptionCode::NtpServer,
+                DhcpV6OptionCode::DnsServers,
+                DhcpV6OptionCode::DomainList,
+                DhcpV6OptionCode::Other(82),
+            ]
+        );
+
+        config.request_extra_dhcp_opts(&[23, 56]);
+        assert_eq!(
+            config.oro_opts(),
+            vec![
+                DhcpV6OptionCode::NtpServer,
+                DhcpV6OptionCode::DnsServers,
+                DhcpV6OptionCode::DomainList,
+                DhcpV6OptionCode::Other(82),
+            ]
+        );
     }
 
     #[test]
