@@ -22,7 +22,7 @@
 - [ ] Validate a cached lease before entering Renew in
       `DhcpV6Client::init()`. RFC 8415 section 18.2.4 forbids renewing
       addresses that are no longer valid.
-- [ ] Reject `DhcpV6Mode::PrefixDelegation(len)` when `len > 128` instead
+- [x] Reject `DhcpV6Mode::PrefixDelegation(len)` when `len > 128` instead
       of emitting an invalid IA Prefix hint (RFC 8415 section 21.22).
 - [ ] Persist the fallback DUID when no interface MAC address is available.
       RFC 8415 section 11 says the DUID SHOULD be stable across restarts,
