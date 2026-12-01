@@ -411,14 +411,33 @@ impl DhcpV4Option {
                 buf.write_u8(*v);
             }
             Self::ParameterRequestList(opts) => {
-                buf.write_u8(opts.len() as u8);
-                for opt in opts {
+                // RFC 2132 section 9.8: the option length is one octet.
+                // A request list longer than 255 entries cannot be
+                // represented in a single option.
+                let len = opts.len().min(usize::from(u8::MAX));
+                if opts.len() > len {
+                    log::warn!(
+                        "Parameter request list has {} entries, truncating to \
+                         {len}",
+                        opts.len()
+                    );
+                }
+                buf.write_u8(len as u8);
+                for opt in opts.iter().take(len) {
                     buf.write_u8(u8::from(*opt));
                 }
             }
             Self::ClientIdentifier(id) => {
-                buf.write_u8(id.len() as u8);
-                buf.write_bytes(id.as_slice());
+                // RFC 2132 section 9.14: the option length is one octet.
+                let len = id.len().min(usize::from(u8::MAX));
+                if id.len() > len {
+                    log::warn!(
+                        "Client identifier has {} octets, truncating to {len}",
+                        id.len()
+                    );
+                }
+                buf.write_u8(len as u8);
+                buf.write_bytes(&id[..len]);
             }
             Self::RequestedIpAddress(ip)
             | Self::ServerIdentifier(ip)
@@ -1303,6 +1322,28 @@ mod test {
         let mut buf = BufferMut::new();
         opt.emit(&mut buf);
         assert_eq!(buf.data[0], u8::from(opt.code()));
+        assert_eq!(buf.data[1], u8::MAX);
+        assert_eq!(buf.data.len(), 2 + u8::MAX as usize);
+    }
+
+    #[test]
+    fn test_emit_overlong_parameter_request_list_truncated() {
+        let mut list = Vec::new();
+        for i in 0..300u16 {
+            list.push(DhcpV4OptionCode::Other((i % 256) as u8));
+        }
+        let opt = DhcpV4Option::ParameterRequestList(list);
+        let mut buf = BufferMut::new();
+        opt.emit(&mut buf);
+        assert_eq!(buf.data[1], u8::MAX);
+        assert_eq!(buf.data.len(), 2 + u8::MAX as usize);
+    }
+
+    #[test]
+    fn test_emit_overlong_client_identifier_truncated() {
+        let opt = DhcpV4Option::ClientIdentifier(vec![0xaa; 300]);
+        let mut buf = BufferMut::new();
+        opt.emit(&mut buf);
         assert_eq!(buf.data[1], u8::MAX);
         assert_eq!(buf.data.len(), 2 + u8::MAX as usize);
     }
