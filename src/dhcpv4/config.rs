@@ -19,6 +19,9 @@ pub struct DhcpV4Config {
     /// Whether `client_id` should be kept in sync with `src_mac` through
     /// [`DhcpV4Config::use_mac_as_client_id`].
     pub(crate) client_id_from_mac: bool,
+    /// Whether `client_id` is waiting for `host_name` to be set by
+    /// [`DhcpV4Config::use_host_name_as_client_id`].
+    pub(crate) client_id_from_host_name_pending: bool,
     pub(crate) host_name: String,
     /// Whether acting as DHCP proxy(whether mozim should listen on DHCP reply
     /// not target for interface MAC address).
@@ -42,6 +45,7 @@ impl Default for DhcpV4Config {
             src_mac: None,
             client_id: Vec::new(),
             client_id_from_mac: false,
+            client_id_from_host_name_pending: false,
             host_name: String::new(),
             is_proxy: false,
             timeout_sec: 0,
@@ -155,11 +159,13 @@ impl DhcpV4Config {
 
     pub fn set_host_name(&mut self, host_name: &str) -> &mut Self {
         self.host_name = host_name.to_string();
+        self.refresh_host_name_client_id();
         self
     }
 
     pub fn use_mac_as_client_id(&mut self) -> &mut Self {
         self.client_id_from_mac = true;
+        self.client_id_from_host_name_pending = false;
         self.client_id = vec![ARP_HW_TYPE_ETHERNET];
         if let Some(src_mac) = self.src_mac.as_ref() {
             self.client_id.extend_from_slice(src_mac);
@@ -169,13 +175,11 @@ impl DhcpV4Config {
 
     pub fn use_host_name_as_client_id(&mut self) -> &mut Self {
         self.client_id_from_mac = false;
-        if !self.host_name.is_empty() {
-            // RFC 2132: 9.14. Client-identifier
-            // Type 0 is used when not using hardware address
-            // The RFC never mentioned the NULL terminator for string.
-            // TODO: Need to check with dnsmasq implementation
-            let host_name = self.host_name.clone();
-            self.set_client_id(0, host_name.as_bytes());
+        self.client_id_from_host_name_pending = true;
+        if self.host_name.is_empty() {
+            self.client_id.clear();
+        } else {
+            self.refresh_host_name_client_id();
         }
         self
     }
@@ -198,10 +202,23 @@ impl DhcpV4Config {
         client_id: &[u8],
     ) -> &mut Self {
         self.client_id_from_mac = false;
+        self.client_id_from_host_name_pending = false;
         // RFC 2132: 9.14. Client-identifier
         self.client_id = vec![client_id_type];
         self.client_id.extend_from_slice(client_id);
         self
+    }
+
+    fn refresh_host_name_client_id(&mut self) {
+        if !self.client_id_from_host_name_pending || self.host_name.is_empty() {
+            return;
+        }
+        // RFC 2132: 9.14. Client-identifier
+        // Type 0 is used when not using hardware address.
+        // The RFC never mentioned the NULL terminator for string.
+        self.client_id = vec![0];
+        self.client_id.extend_from_slice(self.host_name.as_bytes());
+        self.client_id_from_host_name_pending = false;
     }
 
     /// Rebuild a client identifier derived from the interface MAC
@@ -350,6 +367,26 @@ mod test {
                 DhcpV4OptionCode::NtpServers,
             ]
         );
+    }
+
+    #[test]
+    fn test_use_host_name_as_client_id_snapshots_host_name() {
+        let mut config = DhcpV4Config::new("eth1");
+        config.set_host_name("foo1");
+        config.use_host_name_as_client_id();
+        config.set_host_name("foo2");
+
+        assert_eq!(config.client_id, b"\0foo1".to_vec());
+        assert_eq!(config.host_name, "foo2");
+    }
+
+    #[test]
+    fn test_use_host_name_as_client_id_after_host_name() {
+        let mut config = DhcpV4Config::new("eth1");
+        config.use_host_name_as_client_id();
+        config.set_host_name("mozim-test");
+
+        assert_eq!(config.client_id, b"\0mozim-test".to_vec());
     }
 
     #[test]
