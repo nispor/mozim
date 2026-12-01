@@ -420,6 +420,7 @@ mod test {
     fn manual_lease() -> DhcpV6Lease {
         let mut lease = DhcpV6Lease::default();
         lease.address = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+        lease.ia_type = Some(DhcpV6IaType::NonTemporaryAddresses);
         lease.preferred_time_sec = 120;
         lease.valid_time_sec = 240;
         lease
@@ -505,6 +506,22 @@ mod test {
         let mut lease = cached_lease(10);
         lease.t1_sec = 200;
         lease.t2_sec = 100;
+
+        let cli = DhcpV6Client::init(config, Some(lease)).await.unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Solicit);
+        assert!(cli.lease.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_discards_cached_lease_without_ia_type() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+        let mut lease = cached_lease(10);
+        lease.ia_type = None;
 
         let cli = DhcpV6Client::init(config, Some(lease)).await.unwrap();
 

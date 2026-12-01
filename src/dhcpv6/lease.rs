@@ -416,6 +416,12 @@ impl DhcpV6Lease {
                 "DHCPv6 lease contains empty server DUID".to_string(),
             ));
         }
+        if self.ia_type.is_none() {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                "DHCPv6 lease contains no IA type".to_string(),
+            ));
+        }
         if self.address == Ipv6Addr::UNSPECIFIED {
             return Err(DhcpError::new(
                 ErrorKind::InvalidDhcpMessage,
@@ -561,6 +567,7 @@ mod test {
             valid_time_sec: 240,
             address: Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0),
             srv_duid: DhcpV6Duid::Raw(vec![2]),
+            ia_type: Some(DhcpV6IaType::NonTemporaryAddresses),
             prefix_len: 0,
             ..Default::default()
         };
