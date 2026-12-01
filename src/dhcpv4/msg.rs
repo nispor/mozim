@@ -383,6 +383,15 @@ impl DhcpV4Message {
         ret
     }
 
+    fn insert_request_opts(&mut self, config: &DhcpV4Config) {
+        if config.request_opts.is_empty() {
+            return;
+        }
+        self.options.insert(DhcpV4Option::ParameterRequestList(
+            config.request_opts.to_vec(),
+        ));
+    }
+
     pub(crate) fn new_discovery(
         xid: u32,
         config: &DhcpV4Config,
@@ -392,9 +401,7 @@ impl DhcpV4Message {
         ret.secs = secs;
         ret.options
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Discovery));
-        ret.options.insert(DhcpV4Option::ParameterRequestList(
-            config.request_opts.to_vec(),
-        ));
+        ret.insert_request_opts(config);
         ret
     }
 
@@ -417,9 +424,7 @@ impl DhcpV4Message {
         }
         ret.options
             .insert(DhcpV4Option::RequestedIpAddress(lease.yiaddr));
-        ret.options.insert(DhcpV4Option::ParameterRequestList(
-            config.request_opts.to_vec(),
-        ));
+        ret.insert_request_opts(config);
         ret
     }
 
@@ -433,9 +438,7 @@ impl DhcpV4Message {
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Request));
         ret.options
             .insert(DhcpV4Option::RequestedIpAddress(lease.yiaddr));
-        ret.options.insert(DhcpV4Option::ParameterRequestList(
-            config.request_opts.to_vec(),
-        ));
+        ret.insert_request_opts(config);
         ret
     }
 
@@ -453,9 +456,7 @@ impl DhcpV4Message {
         ret.ciaddr = lease.yiaddr;
         ret.options
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Request));
-        ret.options.insert(DhcpV4Option::ParameterRequestList(
-            config.request_opts.to_vec(),
-        ));
+        ret.insert_request_opts(config);
         ret
     }
 
@@ -686,6 +687,19 @@ mod test {
                 Ipv4Addr::new(1, 1, 1, 1),
             ]))
         );
+    }
+
+    #[test]
+    fn test_empty_parameter_request_list_is_not_emitted() {
+        let mut config = DhcpV4Config::new("eth1");
+        config.override_request_dhcp_opts(&[]);
+
+        let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
+
+        assert!(msg
+            .options
+            .get(DhcpV4OptionCode::ParameterRequestList)
+            .is_none());
     }
 
     #[test]
