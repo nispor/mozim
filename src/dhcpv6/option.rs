@@ -356,6 +356,49 @@ impl DhcpV6Option {
         ))?;
         let mut opt_buf = Buffer::new(opt_raw);
 
+        // Reject fixed-size options whose option-len does not match the
+        // format defined by RFC 8415.  Without this check the parsers
+        // below would silently ignore trailing octets.
+        let expected_len = match code {
+            DhcpV6OptionCode::ClientId | DhcpV6OptionCode::ServerId => {
+                Some((2, usize::MAX, "at least 2"))
+            }
+            DhcpV6OptionCode::Preference => Some((1, 1, "exactly 1")),
+            DhcpV6OptionCode::ElapsedTime => Some((2, 2, "exactly 2")),
+            DhcpV6OptionCode::ServerUnicast => Some((16, 16, "exactly 16")),
+            DhcpV6OptionCode::RapidCommit => Some((0, 0, "exactly 0")),
+            _ => None,
+        };
+        if let Some((min, max, expected)) = expected_len {
+            if len < min || len > max {
+                return Err(DhcpError::new(
+                    ErrorKind::InvalidDhcpMessage,
+                    format!(
+                        "Invalid DHCPv6 option {code} length {len}, should be \
+                         {expected}"
+                    ),
+                ));
+            }
+        }
+        if code == DhcpV6OptionCode::OptionRequestOption && len % 2 != 0 {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                format!(
+                    "Invalid DHCPv6 option {code} length {len}, should be a \
+                     multiple of 2"
+                ),
+            ));
+        }
+        if code == DhcpV6OptionCode::DnsServers && len % 16 != 0 {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidDhcpMessage,
+                format!(
+                    "Invalid DHCPv6 option {code} length {len}, should be a \
+                     multiple of 16"
+                ),
+            ));
+        }
+
         Ok(match code {
             DhcpV6OptionCode::IAAddr => {
                 Self::IAAddr(DhcpV6OptionIaAddr::parse(&mut opt_buf)?)
@@ -899,6 +942,58 @@ mod test {
             opts.get_first(DhcpV6OptionCode::ElapsedTime),
             Some(&DhcpV6Option::ElapsedTime(100))
         );
+    }
+
+    #[test]
+    fn parse_rejects_wrong_fixed_option_length() {
+        let cases: Vec<(u16, Vec<u8>)> = vec![
+            // OPTION_PREFERENCE must be exactly 1 octet.
+            (OPTION_PREFERENCE, vec![]),
+            (OPTION_PREFERENCE, vec![1, 2]),
+            // OPTION_ELAPSED_TIME must be exactly 2 octets.
+            (OPTION_ELAPSED_TIME, vec![0]),
+            (OPTION_ELAPSED_TIME, vec![0, 1, 2]),
+            // OPTION_UNICAST must be exactly 16 octets.
+            (OPTION_UNICAST, vec![0; 15]),
+            (OPTION_UNICAST, vec![0; 17]),
+            // OPTION_RAPID_COMMIT must be empty.
+            (OPTION_RAPID_COMMIT, vec![0]),
+            // OPTION_ORO consists of 2-octet option codes.
+            (OPTION_ORO, vec![0, 1, 0]),
+            // OPTION_DNS_SERVERS consists of 16-octet addresses.
+            (OPTION_DNS_SERVERS, vec![0; 8]),
+            // OPTION_CLIENTID carries a DUID with at least a 2-octet type.
+            (OPTION_CLIENTID, vec![0]),
+        ];
+
+        for (code, data) in cases {
+            let mut raw = vec![
+                (code >> 8) as u8,
+                (code & 0xff) as u8,
+                (data.len() >> 8) as u8,
+                (data.len() & 0xff) as u8,
+            ];
+            raw.extend_from_slice(&data);
+            // A valid option after the malformed one must still be parsed.
+            raw.extend_from_slice(&[0x00, 0x08, 0x00, 0x02, 0x00, 0x2a]);
+
+            let opts = parse_options(&raw);
+            // The trailing Elapsed Time option uses code 8, so for that
+            // code only the valid trailing instance remains.
+            if code != OPTION_ELAPSED_TIME {
+                assert!(
+                    opts.get_first(code.into()).is_none(),
+                    "option {code} with length {} should be rejected",
+                    data.len()
+                );
+            }
+            assert_eq!(
+                opts.get_first(DhcpV6OptionCode::ElapsedTime),
+                Some(&DhcpV6Option::ElapsedTime(42)),
+                "option {code} with length {} broke following option",
+                data.len()
+            );
+        }
     }
 
     // Issue 14: SRV_ADDR/MC_ADDR must honour subopt_len, not read a
