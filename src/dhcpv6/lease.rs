@@ -77,10 +77,11 @@ impl Default for DhcpV6Lease {
 }
 
 impl DhcpV6Lease {
-    /// Return the raw data of specified DHCP option without
-    /// leading code and length(if available).
-    /// Since DHCPv6 allows multiple DHCP option for each code,
-    /// the return data is array of u8 array.
+    /// Return the raw wire-format data for the specified DHCP option,
+    /// including the option code and length.
+    ///
+    /// Since DHCPv6 allows multiple options for each code, the return
+    /// value contains one byte array per option instance.
     pub fn get_option_raw(&self, code: u16) -> Option<Vec<Vec<u8>>> {
         self.dhcp_opts.get_data_raw(code)
     }
