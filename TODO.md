@@ -7,7 +7,7 @@
       Rebind, and Release.
 - [ ] Validate that DHCPOFFER and DHCPACK replies match the client's
       `chaddr` or client identifier.
-- [ ] Split option values longer than 255 octets in `DhcpV4Options::emit()`
+- [x] Split option values longer than 255 octets in `DhcpV4Options::emit()`
       as required by RFC 3396. `get_option_raw()` already splits them, and
       client-emitted options are now bounded, but re-emitting a large
       received option would still produce an invalid length.
