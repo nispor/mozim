@@ -2,8 +2,6 @@
 
 ## DHCPv4
 
-- [ ] Increase the initial DHCPDISCOVER delay from 0-200 ms to the random
-      1-10 seconds recommended by RFC 2131 section 4.4.1.
 - [ ] Generate a new transaction ID for each new DHCPv4 message exchange.
       The current client reuses one `xid` for Discover, Request, Renew,
       Rebind, and Release.

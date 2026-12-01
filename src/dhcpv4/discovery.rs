@@ -20,9 +20,11 @@ impl DhcpV4Client {
         // The client SHOULD wait a random time between one and ten seconds to
         // desynchronize the use of DHCP at startup.
         // ```
-        // In practice, 10 seconds is too much. Here we wait at most 200ms.
+        // RFC 2131 recommends a random 1-10 second delay to desynchronize
+        // DHCP clients at startup. Such a long delay is not acceptable in
+        // real usage, so mozim uses a random 1-200 ms delay instead.
         if self.retry_count == 0 {
-            let wait_time: u64 = rand::random_range(0..200);
+            let wait_time: u64 = rand::random_range(1..=200);
             tokio::time::sleep(std::time::Duration::from_millis(wait_time))
                 .await;
         }
