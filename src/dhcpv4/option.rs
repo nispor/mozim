@@ -645,23 +645,8 @@ impl DhcpV4Options {
     pub fn get_data_raw(&self, code: u8) -> Option<Vec<u8>> {
         let opt = self.data.get(&code.into())?;
         let mut buf = BufferMut::new();
-        opt.emit(&mut buf);
-        if matches!(opt, DhcpV4Option::Pad | DhcpV4Option::End) {
-            return Some(buf.data);
-        }
-        // RFC 3396: a value longer than 255 octets has to be encoded as
-        // multiple TLV instances so the length octet stays valid.
-        if buf.data.len() > usize::from(u8::MAX) + 2 {
-            let mut ret = BufferMut::new();
-            for chunk in buf.data[2..].chunks(usize::from(u8::MAX)) {
-                ret.write_u8(code);
-                ret.write_u8(chunk.len() as u8);
-                ret.write_bytes(chunk);
-            }
-            Some(ret.data)
-        } else {
-            Some(buf.data)
-        }
+        emit_option(opt, &mut buf);
+        Some(buf.data)
     }
 
     /// Parse the DHCPv4 `options` field and, when the option overload
@@ -694,7 +679,7 @@ impl DhcpV4Options {
         codes.sort_unstable();
         for code in codes {
             if let Some(opt) = self.data.get(&code) {
-                opt.emit(buff);
+                emit_option(opt, buff);
             }
         }
         if !self.data.contains_key(&DhcpV4OptionCode::End) {
@@ -704,6 +689,29 @@ impl DhcpV4Options {
 
     pub(crate) fn insert(&mut self, opt: DhcpV4Option) {
         self.data.insert(opt.code(), opt);
+    }
+}
+
+/// Emit one option, splitting an overlong value into RFC 3396 chunks.
+///
+/// RFC 2132 section 2 limits the option length octet to 255, so an
+/// option value longer than that must be split into multiple instances
+/// of the same option.  RFC 3396 requires the receiver to concatenate
+/// them back in order.
+fn emit_option(opt: &DhcpV4Option, buf: &mut BufferMut) {
+    let mut opt_buf = BufferMut::new();
+    opt.emit(&mut opt_buf);
+    if matches!(opt, DhcpV4Option::Pad | DhcpV4Option::End)
+        || opt_buf.data.len() <= usize::from(u8::MAX) + 2
+    {
+        buf.write_bytes(&opt_buf.data);
+        return;
+    }
+    let code = u8::from(opt.code());
+    for chunk in opt_buf.data[2..].chunks(usize::from(u8::MAX)) {
+        buf.write_u8(code);
+        buf.write_u8(chunk.len() as u8);
+        buf.write_bytes(chunk);
     }
 }
 
@@ -1195,6 +1203,48 @@ mod test {
             parse_options(&raw).get(DhcpV4OptionCode::DomainNameServer),
             Some(&DhcpV4Option::DomainNameServer(ips))
         );
+    }
+
+    #[test]
+    fn test_emit_splits_long_dns_server_option() {
+        let ips: Vec<Ipv4Addr> =
+            (0..64).map(|i| Ipv4Addr::new(10, 0, i, 1)).collect();
+        let mut opts = DhcpV4Options::new();
+        opts.insert(DhcpV4Option::DomainNameServer(ips.clone()));
+        let mut buf = BufferMut::new();
+        opts.emit(&mut buf);
+        // Two TLVs: 255 octets and one octet of data, followed by END.
+        assert_eq!(buf.data[0], 6);
+        assert_eq!(buf.data[1], 255);
+        assert_eq!(buf.data[257], 6);
+        assert_eq!(buf.data[258], 1);
+        assert_eq!(buf.data[260], u8::from(DhcpV4OptionCode::End));
+        assert_eq!(
+            parse_options(&buf.data).get(DhcpV4OptionCode::DomainNameServer),
+            Some(&DhcpV4Option::DomainNameServer(ips))
+        );
+    }
+
+    #[test]
+    fn test_emit_splits_long_unknown_option() {
+        let data: Vec<u8> = (0..300u16).map(|v| v as u8).collect();
+        let opt = DhcpV4Option::Unknown(DhcpV4OptionUnknown {
+            code: 249,
+            data: data.clone(),
+        });
+        let mut opts = DhcpV4Options::new();
+        opts.insert(opt.clone());
+        let mut buf = BufferMut::new();
+        opts.emit(&mut buf);
+        assert_eq!(buf.data[0], 249);
+        assert_eq!(buf.data[1], 255);
+        assert_eq!(buf.data[257], 249);
+        assert_eq!(buf.data[258], 45);
+        assert_eq!(
+            parse_options(&buf.data).get(DhcpV4OptionCode::Other(249)),
+            Some(&opt)
+        );
+        assert_eq!(opts.get_data_raw(249).unwrap().len(), 2 + 255 + 2 + 45);
     }
 
     #[test]
