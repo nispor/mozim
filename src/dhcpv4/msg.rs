@@ -300,10 +300,20 @@ impl DhcpV4Message {
         self.emit(&mut buf);
         log::trace!("DHCP packet generated {:?}", buf.data);
 
+        // RFC 2131 section 4.1: messages broadcast by a client before it
+        // has obtained an address use 0.0.0.0 as the IP source address.
+        // A REBINDING client already owns `ciaddr`, so it must use that
+        // address as the source even though the destination is the
+        // broadcast address.
+        let src_ip = if self.ciaddr.is_unspecified() {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            self.ciaddr
+        };
         gen_eth_packet(
             &self.chaddr,
             &BROADCAST_MAC_ADDRESS,
-            &Ipv4Addr::new(0, 0, 0, 0),
+            &src_ip,
             &Ipv4Addr::new(255, 255, 255, 255),
             CLIENT_PORT,
             SERVER_PORT,
@@ -877,5 +887,34 @@ mod test {
                 1, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01
             ]))
         );
+    }
+
+    #[test]
+    fn test_broadcast_packet_source_ip_follows_ciaddr() {
+        let mut config = DhcpV4Config::new("eth1");
+        config
+            .set_iface_mac_raw(&[0x02, 0x00, 0x00, 0x00, 0x00, 0x01])
+            .unwrap();
+        let mut opts = DhcpV4Options::new();
+        opts.insert(DhcpV4Option::IpAddressLeaseTime(100));
+        opts.insert(DhcpV4Option::ServerIdentifier(Ipv4Addr::new(
+            192, 0, 2, 1,
+        )));
+        let lease = DhcpV4Lease::new_from_msg(&DhcpV4Message {
+            yiaddr: Ipv4Addr::new(192, 0, 2, 115),
+            options: opts,
+            ..Default::default()
+        })
+        .unwrap();
+
+        // Ethernet header is 14 octets; the IPv4 source address starts at
+        // offset 12 of the IPv4 header, i.e. octet 26 of the frame.
+        let discovery = DhcpV4Message::new_discovery(0x20260918, &config, 0);
+        let frame = discovery.to_eth_packet_broadcast().unwrap();
+        assert_eq!(&frame[26..30], &[0, 0, 0, 0]);
+
+        let rebind = DhcpV4Message::new_rebind(0x20260918, &config, &lease, 8);
+        let frame = rebind.to_eth_packet_broadcast().unwrap();
+        assert_eq!(&frame[26..30], &[192, 0, 2, 115]);
     }
 }
