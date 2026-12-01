@@ -89,6 +89,9 @@ impl Default for DhcpV6Config {
                 DhcpV6OptionCode::DnsServers,
                 DhcpV6OptionCode::DomainList,
                 DhcpV6OptionCode::NtpServer,
+                // RFC 8415 section 21.24: a client MUST include the
+                // SOL_MAX_RT option code in the ORO of a Solicit.
+                DhcpV6OptionCode::Other(82),
             ],
         }
     }
@@ -235,6 +238,12 @@ impl DhcpV6Config {
             .copied()
             .filter(|code| !code.is_forbidden_in_oro())
             .collect();
+        // RFC 8415 sections 18.2.1, 18.2.2, 18.2.4 and 18.2.5: the client
+        // MUST request the SOL_MAX_RT option in every Solicit, Request,
+        // Renew and Rebind message.
+        if !ret.contains(&DhcpV6OptionCode::Other(82)) {
+            ret.push(DhcpV6OptionCode::Other(82));
+        }
         ret.sort_unstable();
         ret.dedup();
         ret
@@ -255,6 +264,7 @@ mod test {
         assert!(oro.contains(&DhcpV6OptionCode::DnsServers));
         assert!(oro.contains(&DhcpV6OptionCode::DomainList));
         assert!(oro.contains(&DhcpV6OptionCode::NtpServer));
+        assert!(oro.contains(&DhcpV6OptionCode::Other(82)));
     }
 
     #[test]
@@ -268,7 +278,10 @@ mod test {
             u16::from(DhcpV6OptionCode::ElapsedTime),
             u16::from(DhcpV6OptionCode::DnsServers),
         ]);
-        assert_eq!(config.oro_opts(), vec![DhcpV6OptionCode::DnsServers]);
+        assert_eq!(
+            config.oro_opts(),
+            vec![DhcpV6OptionCode::DnsServers, DhcpV6OptionCode::Other(82)]
+        );
     }
 
     #[test]
@@ -282,6 +295,9 @@ mod test {
             DhcpV6OptionCode::Preference,
             DhcpV6OptionCode::DomainList,
         ];
-        assert_eq!(config.oro_opts(), vec![DhcpV6OptionCode::DomainList]);
+        assert_eq!(
+            config.oro_opts(),
+            vec![DhcpV6OptionCode::DomainList, DhcpV6OptionCode::Other(82)]
+        );
     }
 }
