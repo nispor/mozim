@@ -95,6 +95,11 @@ impl DhcpV6Duid {
         len: usize,
     ) -> Result<Self, DhcpError> {
         let raw = buf.peek_bytes(len).context("Invalid DHCPv6 DUID")?.to_vec();
+        // DUIDs are opaque; keep short values raw instead of rejecting the
+        // enclosing option during parsing.
+        if raw.len() < 2 {
+            return Ok(Self::Raw(raw));
+        }
         let id_type = buf.peek_u16_be().context("Invalid DHCPv6 DUID type")?;
         // RFC 8415, 11. DHCP Unique Identifier (DUID)
         //   Clients and servers MUST treat DUIDs as opaque values and MUST only

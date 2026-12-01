@@ -390,7 +390,7 @@ impl DhcpV6Option {
         // below would silently ignore trailing octets.
         let expected_len = match code {
             DhcpV6OptionCode::ClientId | DhcpV6OptionCode::ServerId => {
-                Some((2, usize::MAX, "at least 2"))
+                Some((1, usize::MAX, "at least 1"))
             }
             DhcpV6OptionCode::Preference => Some((1, 1, "exactly 1")),
             DhcpV6OptionCode::ElapsedTime => Some((2, 2, "exactly 2")),
@@ -1005,8 +1005,10 @@ mod test {
             (OPTION_ORO, vec![0, 1, 0]),
             // OPTION_DNS_SERVERS consists of 16-octet addresses.
             (OPTION_DNS_SERVERS, vec![0; 8]),
-            // OPTION_CLIENTID carries a DUID with at least a 2-octet type.
-            (OPTION_CLIENTID, vec![0]),
+            // OPTION_CLIENTID and OPTION_SERVERID carry opaque DUIDs and
+            // must be non-empty.
+            (OPTION_CLIENTID, vec![]),
+            (OPTION_SERVERID, vec![]),
         ];
 
         for (code, data) in cases {
@@ -1037,6 +1039,21 @@ mod test {
                 data.len()
             );
         }
+    }
+
+    #[test]
+    fn parse_accepts_one_byte_opaque_duids() {
+        let opts = parse_options(&[0x00, 0x01, 0x00, 0x01, 0xaa]);
+        assert_eq!(
+            opts.get_first(DhcpV6OptionCode::ClientId),
+            Some(&DhcpV6Option::ClientId(DhcpV6Duid::Raw(vec![0xaa])))
+        );
+
+        let opts = parse_options(&[0x00, 0x02, 0x00, 0x01, 0xbb]);
+        assert_eq!(
+            opts.get_first(DhcpV6OptionCode::ServerId),
+            Some(&DhcpV6Option::ServerId(DhcpV6Duid::Raw(vec![0xbb])))
+        );
     }
 
     // Issue 14: SRV_ADDR/MC_ADDR must honour subopt_len, not read a

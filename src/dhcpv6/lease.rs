@@ -559,6 +559,35 @@ mod test {
         assert_eq!(lease.prefix_len, 128);
     }
 
+    fn opaque_lease(srv_duid: DhcpV6Duid) -> DhcpV6Lease {
+        DhcpV6Lease {
+            t1_sec: 60,
+            t2_sec: 90,
+            preferred_time_sec: 120,
+            valid_time_sec: 240,
+            address: Ipv6Addr::new(0x2001, 0x0db8, 0x000a, 0, 0, 0, 0, 0),
+            srv_duid,
+            ia_type: Some(DhcpV6IaType::NonTemporaryAddresses),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sanitize_lease_rejects_empty_server_duid() {
+        let mut lease = opaque_lease(DhcpV6Duid::Raw(Vec::new()));
+        let err = lease.sanitize_lease().unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidDhcpMessage);
+    }
+
+    #[test]
+    fn sanitize_lease_accepts_short_server_duid() {
+        for raw in [vec![1], vec![0xaa, 0xbb]] {
+            let mut lease = opaque_lease(DhcpV6Duid::Raw(raw));
+            lease.sanitize_lease().unwrap();
+        }
+    }
+
     #[test]
     fn sanitize_lease_accepts_unspecified_prefix_len_hint() {
         let mut lease = DhcpV6Lease {
