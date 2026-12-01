@@ -61,6 +61,19 @@ impl DhcpV6Client {
         mut config: DhcpV6Config,
         lease: Option<DhcpV6Lease>,
     ) -> Result<Self, DhcpError> {
+        // RFC 8415 section 21.22: the "prefix-length" field of an
+        // OPTION_IAPREFIX is a bit length and cannot exceed 128.
+        if let DhcpV6Mode::PrefixDelegation(prefix_len) = config.mode {
+            if prefix_len > 128 {
+                return Err(DhcpError::new(
+                    ErrorKind::InvalidArgument,
+                    format!(
+                        "Invalid DHCPv6 prefix delegation length hint \
+                         {prefix_len}, should be 0 - 128"
+                    ),
+                ));
+            }
+        }
         if config.need_resolve() {
             config.resolve().await?;
         }
@@ -375,6 +388,35 @@ mod test {
         );
         assert!(cli.t1_timer.is_none());
         assert!(cli.t2_timer.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_rejects_invalid_prefix_delegation_hint() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::PrefixDelegation(129));
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+
+        let err = DhcpV6Client::init(config, None).await.unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidArgument);
+        assert!(
+            err.msg().contains("129"),
+            "unexpected error message: {}",
+            err.msg()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_init_accepts_prefix_delegation_hint_128() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::PrefixDelegation(128));
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+
+        DhcpV6Client::init(config, None).await.unwrap();
     }
 
     #[tokio::test]
