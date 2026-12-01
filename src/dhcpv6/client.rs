@@ -89,26 +89,39 @@ impl DhcpV6Client {
         // `need_resolve()` is false.
         config.get_duid_or_init();
 
-        let state = if lease.is_some() {
-            // TODO(Gris Ge): We need to check whether the lease still valid,
-            // if not valid, we should run Solicit with hint in preferred
-            // address: RFC 8415, 18.2.1. Creation and Transmission of Solicit
-            // Messages:
-            //      The client MAY include addresses in IA Address options (see
-            //      Section 21.6) encapsulated within IA_NA and IA_TA options
-            //      as hints to the server about the addresses for which the
-            //      client has a preference.
-            //      The client MAY include values in IA Prefix options (see
-            //      Section 21.22) encapsulated within IA_PD options as hints
-            //      for the delegated prefix and/or prefix length for which the
-            //      client has a preference.  See Section 18.2.4 for more on
-            //      prefix-length hints.
-            DhcpV6State::Renew
-        } else {
-            DhcpV6State::Solicit
+        let mut lease = lease;
+        if let Some(cached_lease) = lease.as_mut() {
+            if let Err(e) = cached_lease.sanitize_lease() {
+                log::info!(
+                    "Ignoring invalid cached DHCPv6 lease ({e}), starting \
+                     Solicit"
+                );
+                lease = None;
+            } else if cached_lease.remaining_valid_time().is_zero() {
+                log::info!(
+                    "Cached DHCPv6 lease {} is no longer valid, starting \
+                     Solicit",
+                    cached_lease.address
+                );
+                lease = None;
+            }
+        }
+
+        let state = match lease.as_ref() {
+            None => DhcpV6State::Solicit,
+            Some(cached_lease) => {
+                if cached_lease.remaining_t2_time().is_zero() {
+                    log::info!(
+                        "Cached DHCPv6 lease is past T2, entering Rebind"
+                    );
+                    DhcpV6State::Rebind
+                } else {
+                    DhcpV6State::Renew
+                }
+            }
         };
 
-        Ok(Self {
+        let mut ret = Self {
             config,
             lease,
             state,
@@ -125,7 +138,11 @@ impl DhcpV6Client {
             valid_timer: Default::default(),
             error: Default::default(),
             timeout_timer: None,
-        })
+        };
+        if let Some(cached_lease) = ret.lease.clone() {
+            ret.set_lease_timer(&cached_lease)?;
+        }
+        Ok(ret)
     }
 
     pub(crate) fn regen_xid(&mut self) {
@@ -382,9 +399,13 @@ impl DhcpV6Client {
 
 #[cfg(test)]
 mod test {
-    use std::{net::Ipv6Addr, time::Duration};
+    use std::{
+        net::Ipv6Addr,
+        time::{Duration, SystemTime},
+    };
 
     use super::*;
+    use crate::DhcpV6IaType;
 
     async fn test_client() -> DhcpV6Client {
         let mut config =
@@ -402,6 +423,109 @@ mod test {
         lease.preferred_time_sec = 120;
         lease.valid_time_sec = 240;
         lease
+    }
+
+    fn cached_lease(elapsed_secs: u64) -> DhcpV6Lease {
+        let mut lease = manual_lease();
+        lease.ia_type = Some(DhcpV6IaType::NonTemporaryAddresses);
+        lease.iaid = 1;
+        lease.acquired_at =
+            SystemTime::now().checked_sub(Duration::from_secs(elapsed_secs));
+        lease
+    }
+
+    #[tokio::test]
+    async fn test_init_uses_valid_cached_lease_for_renew() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+
+        let cli = DhcpV6Client::init(config, Some(cached_lease(10)))
+            .await
+            .unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Renew);
+        assert!(cli.lease.is_some());
+        let t1_remains = cli.t1_timer.as_ref().unwrap().remains().unwrap();
+        assert!(
+            t1_remains > Duration::from_secs(40)
+                && t1_remains <= Duration::from_secs(50),
+            "T1 timer should use the remaining lifetime, got {t1_remains:?}"
+        );
+        assert!(cli.t2_timer.is_some());
+        assert!(cli.valid_timer.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_init_discards_expired_cached_lease() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+
+        let cli = DhcpV6Client::init(config, Some(cached_lease(241)))
+            .await
+            .unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Solicit);
+        assert!(cli.lease.is_none());
+        assert!(cli.t1_timer.is_none());
+        assert!(cli.t2_timer.is_none());
+        assert!(cli.valid_timer.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_uses_rebind_for_cached_lease_past_t2() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+
+        let cli = DhcpV6Client::init(config, Some(cached_lease(100)))
+            .await
+            .unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Rebind);
+        assert!(cli.lease.is_some());
+        assert!(cli.t2_timer.as_ref().unwrap().remains().unwrap().is_zero());
+        assert!(cli.valid_timer.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_init_discards_structurally_invalid_cached_lease() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+        let mut lease = cached_lease(10);
+        lease.t1_sec = 200;
+        lease.t2_sec = 100;
+
+        let cli = DhcpV6Client::init(config, Some(lease)).await.unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Solicit);
+        assert!(cli.lease.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_init_accepts_cached_lease_without_timestamp() {
+        let mut config =
+            DhcpV6Config::new("eth1", DhcpV6Mode::NonTemporaryAddresses);
+        config
+            .set_iface_index(1)
+            .set_link_local_ip(Ipv6Addr::LOCALHOST);
+        let mut lease = cached_lease(10);
+        lease.acquired_at = None;
+
+        let cli = DhcpV6Client::init(config, Some(lease)).await.unwrap();
+
+        assert_eq!(cli.state, DhcpV6State::Renew);
+        assert!(cli.lease.is_some());
     }
 
     #[tokio::test]
