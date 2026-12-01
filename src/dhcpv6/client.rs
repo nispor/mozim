@@ -181,6 +181,9 @@ impl DhcpV6Client {
         // server, but still allows client terminate the procedure
         // early.
         // TODO(Gris Ge): Wait reply from DHCP server and retry.
+        // RFC 8415 section 18.2.7: Release is a new message exchange and
+        // requires a fresh transaction ID.
+        self.regen_xid();
         let mut dhcp_msg = DhcpV6Message::new(
             DhcpV6MessageType::Release,
             self.xid,
