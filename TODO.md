@@ -11,7 +11,7 @@
       as required by RFC 3396. `get_option_raw()` already splits them, and
       client-emitted options are now bounded, but re-emitting a large
       received option would still produce an invalid length.
-- [ ] Ensure the raw-socket DHCPRELEASE fallback uses a unicast destination.
+- [x] Ensure the raw-socket DHCPRELEASE fallback uses a unicast destination.
       When the server MAC address is unknown it currently falls back to the
       broadcast MAC address.
 

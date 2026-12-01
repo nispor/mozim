@@ -3,11 +3,12 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    socket::{DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Socket},
+    socket::{get_neighbour_mac, DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Socket},
     DhcpV4Message,
 };
 use crate::{
-    DhcpError, DhcpTimer, DhcpV4Config, DhcpV4Lease, DhcpV4State, ErrorKind,
+    mac::BROADCAST_MAC_ADDRESS, DhcpError, DhcpTimer, DhcpV4Config,
+    DhcpV4Lease, DhcpV4State, ErrorKind,
 };
 
 /// DHCPv4 Client
@@ -225,10 +226,7 @@ impl DhcpV4Client {
         let dhcp_msg =
             DhcpV4Message::new_release(self.new_xid(), &self.config, lease);
         if self.config.is_proxy {
-            self.get_raw_socket_or_init()
-                .await?
-                .send(&dhcp_msg.to_proxy_eth_packet_unicast(lease)?)
-                .await?;
+            self.send_release_raw(&dhcp_msg, lease).await?;
         } else {
             // Cannot create UDP socket when interface does not have DHCP IP
             // assigned, so we fallback to RAW socket
@@ -241,15 +239,33 @@ impl DhcpV4Client {
                         "Failed to create UDP socket to release lease {e}, \
                          fallback to RAW socket"
                     );
-                    self.get_raw_socket_or_init()
-                        .await?
-                        .send(&dhcp_msg.to_proxy_eth_packet_unicast(lease)?)
-                        .await?;
+                    self.send_release_raw(&dhcp_msg, lease).await?;
                 }
             }
         }
         self.clean_up();
         Ok(())
+    }
+
+    async fn send_release_raw(
+        &mut self,
+        dhcp_msg: &DhcpV4Message,
+        lease: &DhcpV4Lease,
+    ) -> Result<(), DhcpError> {
+        let srv_ip = if !lease.srv_id.is_unspecified() {
+            lease.srv_id
+        } else {
+            lease.siaddr
+        };
+        let dst_mac = if lease.srv_mac == BROADCAST_MAC_ADDRESS {
+            get_neighbour_mac(&self.config.iface_name, srv_ip)?
+        } else {
+            lease.srv_mac
+        };
+        self.get_raw_socket_or_init()
+            .await?
+            .send(&dhcp_msg.to_eth_packet_unicast(lease, &dst_mac)?)
+            .await
     }
 
     pub fn clean_up(&mut self) {
