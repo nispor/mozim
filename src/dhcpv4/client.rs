@@ -78,6 +78,7 @@ impl DhcpV4Client {
         if config.need_resolve() {
             config.resolve().await?;
         }
+        config.refresh_mac_client_id();
 
         // When a previously allocated lease is provided, the client begins
         // in RFC 2131 INIT-REBOOT and broadcasts a DHCPREQUEST to verify the
