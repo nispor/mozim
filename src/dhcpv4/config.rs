@@ -16,6 +16,9 @@ pub struct DhcpV4Config {
     /// None means not set yet, need to resolve through netlink.
     pub(crate) src_mac: Option<[u8; ETH_ALEN]>,
     pub(crate) client_id: Vec<u8>,
+    /// Whether `client_id` should be kept in sync with `src_mac` through
+    /// [`DhcpV4Config::use_mac_as_client_id`].
+    pub(crate) client_id_from_mac: bool,
     pub(crate) host_name: String,
     /// Whether acting as DHCP proxy(whether mozim should listen on DHCP reply
     /// not target for interface MAC address).
@@ -34,6 +37,7 @@ impl Default for DhcpV4Config {
             iface_index: 0,
             src_mac: None,
             client_id: Vec::new(),
+            client_id_from_mac: false,
             host_name: String::new(),
             is_proxy: false,
             timeout_sec: 0,
@@ -116,6 +120,7 @@ impl DhcpV4Config {
                 self.src_mac = Some(tmp_src_mac);
             }
         }
+        self.refresh_mac_client_id();
         Ok(())
     }
 
@@ -150,6 +155,7 @@ impl DhcpV4Config {
     }
 
     pub fn use_mac_as_client_id(&mut self) -> &mut Self {
+        self.client_id_from_mac = true;
         self.client_id = vec![ARP_HW_TYPE_ETHERNET];
         if let Some(src_mac) = self.src_mac.as_ref() {
             self.client_id.extend_from_slice(src_mac);
@@ -158,6 +164,7 @@ impl DhcpV4Config {
     }
 
     pub fn use_host_name_as_client_id(&mut self) -> &mut Self {
+        self.client_id_from_mac = false;
         if !self.host_name.is_empty() {
             // RFC 2132: 9.14. Client-identifier
             // Type 0 is used when not using hardware address
@@ -182,10 +189,30 @@ impl DhcpV4Config {
         client_id_type: u8,
         client_id: &[u8],
     ) -> &mut Self {
+        self.client_id_from_mac = false;
         // RFC 2132: 9.14. Client-identifier
         self.client_id = vec![client_id_type];
         self.client_id.extend_from_slice(client_id);
         self
+    }
+
+    /// Rebuild a client identifier derived from the interface MAC
+    /// address.
+    ///
+    /// The MAC address is usually not known when
+    /// [`DhcpV4Config::use_mac_as_client_id`] is called, because it is
+    /// resolved from netlink in [`DhcpV4Client::init`].  Keep the intent
+    /// in `client_id_from_mac` and generate the option value once the
+    /// MAC address is available.
+    pub(crate) fn refresh_mac_client_id(&mut self) {
+        if !self.client_id_from_mac {
+            return;
+        }
+        let Some(src_mac) = self.src_mac.as_ref() else {
+            return;
+        };
+        self.client_id = vec![ARP_HW_TYPE_ETHERNET];
+        self.client_id.extend_from_slice(src_mac);
     }
 
     /// By default, these DHCP options will be requested from DHCP server:
@@ -276,5 +303,21 @@ mod test {
         assert_eq!(config.src_mac, Some([0x01, 0x02, 0x2a, 0x2c, 0xf7, 0x04]));
         assert!(DhcpV4Config::new_proxy("eth1", "01:02:2a:2c:f7").is_err());
         assert!(DhcpV4Config::new_proxy("eth1", "0g:02:2a:2c:f7:04").is_err());
+    }
+
+    #[test]
+    fn test_use_mac_as_client_id_before_mac_is_known() {
+        let mut config = DhcpV4Config::new("eth1");
+        config.use_mac_as_client_id();
+        // The MAC is not known yet, so the client identifier is kept as
+        // an incomplete intent rather than emitted as an invalid option.
+        assert_eq!(config.client_id, vec![ARP_HW_TYPE_ETHERNET]);
+
+        config.set_iface_mac_raw(&TEST_MAC).unwrap();
+        config.refresh_mac_client_id();
+
+        let mut expected = vec![ARP_HW_TYPE_ETHERNET];
+        expected.extend_from_slice(&TEST_MAC);
+        assert_eq!(config.client_id, expected);
     }
 }

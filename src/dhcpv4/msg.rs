@@ -344,8 +344,21 @@ impl DhcpV4Message {
             ret.options
                 .insert(DhcpV4Option::HostName(config.host_name.clone()));
         }
-        ret.options
-            .insert(DhcpV4Option::ClientIdentifier(config.client_id.to_vec()));
+        // RFC 2132 section 9.14: the minimum length of the Client
+        // Identifier option is 2 octets.  Do not emit an invalid option
+        // when no client identifier was configured; in that case the
+        // server identifies the client by `chaddr`.
+        if config.client_id.len() >= 2 {
+            ret.options.insert(DhcpV4Option::ClientIdentifier(
+                config.client_id.to_vec(),
+            ));
+        } else if !config.client_id.is_empty() {
+            log::warn!(
+                "Ignoring DHCPv4 client identifier {:?}: RFC 2132 requires at \
+                 least 2 octets",
+                config.client_id
+            );
+        }
         ret
     }
 
@@ -830,5 +843,32 @@ mod test {
 
         let rebind = DhcpV4Message::new_rebind(0x20260918, &config, &lease, 8);
         assert_eq!(rebind.secs, 8);
+    }
+
+    #[test]
+    fn test_client_identifier_shorter_than_two_octets_is_not_emitted() {
+        // RFC 2132 9.14: the minimum Client Identifier length is 2.
+        let mut config = DhcpV4Config::new("eth1");
+        let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
+        assert!(msg
+            .options
+            .get(DhcpV4OptionCode::ClientIdentifier)
+            .is_none());
+
+        config.set_client_id(1, &[]);
+        let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
+        assert!(msg
+            .options
+            .get(DhcpV4OptionCode::ClientIdentifier)
+            .is_none());
+
+        config.set_client_id(1, &[0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        let msg = DhcpV4Message::new_discovery(0x1234_5678, &config, 0);
+        assert_eq!(
+            msg.options.get(DhcpV4OptionCode::ClientIdentifier),
+            Some(&DhcpV4Option::ClientIdentifier(vec![
+                1, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01
+            ]))
+        );
     }
 }
