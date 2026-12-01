@@ -58,6 +58,7 @@ impl DhcpV4Client {
         let dhcp_msg =
             DhcpV4Message::new_request(self.xid, &self.config, lease, secs);
         let xid = self.xid;
+        let config = self.config.clone();
         let raw_socket = self.get_raw_socket_or_init().await?;
 
         log::debug!("Sending DHCPREQUEST");
@@ -70,7 +71,7 @@ impl DhcpV4Client {
         // Make sure we wait all reply from DHCP server instead of
         // failing on first DHCP invalid reply
         loop {
-            match raw_socket.recv_dhcp_reply(xid).await {
+            match raw_socket.recv_dhcp_reply(xid, &config).await {
                 Ok(Some(DhcpV4Reply::Ack(l))) => {
                     self.done(*l)?;
                     return Ok(());

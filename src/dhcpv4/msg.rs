@@ -508,6 +508,33 @@ impl DhcpV4Message {
     pub(crate) fn is_bootreply(&self) -> bool {
         self.op == BOOTREPLY
     }
+    /// Whether this server reply is addressed to the configured client.
+    ///
+    /// RFC 2131 Table 5 requires the server to copy the client's
+    /// `chaddr` into its DHCPOFFER, DHCPACK and DHCPNAK replies.
+    /// RFC 6842 section 3 also requires the Client Identifier option to
+    /// be echoed unaltered when the client sent one.  A missing Client
+    /// Identifier is accepted for compatibility with servers that still
+    /// follow the original RFC 2131 rule of not returning it.
+    pub(crate) fn is_for_client(&self, config: &DhcpV4Config) -> bool {
+        if let Some(mac) = config.src_mac.as_ref() {
+            if usize::from(self.hlen) < mac.len()
+                || self.chaddr[..mac.len()] != mac[..]
+            {
+                return false;
+            }
+        }
+        if !config.client_id.is_empty() {
+            if let Some(DhcpV4Option::ClientIdentifier(id)) =
+                self.options.get(DhcpV4OptionCode::ClientIdentifier)
+            {
+                if id.as_slice() != config.client_id.as_slice() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 
     pub(crate) fn lease(&self) -> Option<DhcpV4Lease> {
         match DhcpV4Lease::new_from_msg(self) {

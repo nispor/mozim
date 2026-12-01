@@ -52,6 +52,7 @@ pub(crate) trait DhcpV4Socket {
         &self,
         expected: DhcpV4MessageType,
         xid: u32,
+        config: &DhcpV4Config,
     ) -> impl Future<Output = Result<Option<DhcpV4Lease>, DhcpError>> + Send
     where
         Self: Sync,
@@ -88,6 +89,13 @@ pub(crate) trait DhcpV4Socket {
                 );
                 return Ok(None);
             }
+            if !reply_dhcp_msg.is_for_client(config) {
+                log::debug!(
+                    "Dropping DHCP message not addressed to this client: \
+                     {reply_dhcp_msg:?}"
+                );
+                return Ok(None);
+            }
             if message_type != expected {
                 log::debug!(
                     "Dropping DHCP message due to type miss-match. Expecting \
@@ -114,6 +122,7 @@ pub(crate) trait DhcpV4Socket {
     fn recv_dhcp_reply(
         &self,
         xid: u32,
+        config: &DhcpV4Config,
     ) -> impl Future<Output = Result<Option<DhcpV4Reply>, DhcpError>> + Send
     where
         Self: Sync,
@@ -147,6 +156,13 @@ pub(crate) trait DhcpV4Socket {
                      {}, got {}",
                     xid,
                     reply_dhcp_msg.xid
+                );
+                return Ok(None);
+            }
+            if !reply_dhcp_msg.is_for_client(config) {
+                log::debug!(
+                    "Dropping DHCP message not addressed to this client: \
+                     {reply_dhcp_msg:?}"
                 );
                 return Ok(None);
             }
@@ -461,7 +477,93 @@ mod test {
             packet: msg.to_dhcp_packet().unwrap(),
         };
 
-        let reply = socket.recv_dhcp_reply(xid).await.unwrap();
+        let config = DhcpV4Config::new("eth1");
+        let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
+
+        assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
+    }
+
+    fn nak_for_client(xid: u32, chaddr: &[u8; 6]) -> Vec<u8> {
+        let mut msg = DhcpV4Message {
+            op: 2,
+            xid,
+            ..Default::default()
+        };
+        msg.chaddr[..6].copy_from_slice(chaddr);
+        msg.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        msg.to_dhcp_packet().unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_rejects_other_chaddr() {
+        let xid = 0x1234_5678;
+        let mut config = DhcpV4Config::new("eth1");
+        config.set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1]).unwrap();
+        let socket = MockDhcpV4Socket {
+            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 2]),
+        };
+
+        let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
+
+        assert!(reply.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_accepts_matching_chaddr() {
+        let xid = 0x1234_5678;
+        let mut config = DhcpV4Config::new("eth1");
+        config.set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1]).unwrap();
+        let socket = MockDhcpV4Socket {
+            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 1]),
+        };
+
+        let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
+
+        assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_rejects_other_client_id() {
+        let xid = 0x1234_5678;
+        let mut config = DhcpV4Config::new("eth1");
+        config
+            .set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1])
+            .unwrap()
+            .set_client_id(1, &[0x02, 0, 0, 0, 0, 1]);
+        let mut msg = DhcpV4Message {
+            op: 2,
+            xid,
+            ..Default::default()
+        };
+        msg.chaddr[..6].copy_from_slice(&[0x02, 0, 0, 0, 0, 1]);
+        msg.options.insert(DhcpV4Option::ClientIdentifier(vec![
+            1, 0x02, 0, 0, 0, 0, 2,
+        ]));
+        msg.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        let socket = MockDhcpV4Socket {
+            packet: msg.to_dhcp_packet().unwrap(),
+        };
+
+        let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
+
+        assert!(reply.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_accepts_missing_client_id() {
+        let xid = 0x1234_5678;
+        let mut config = DhcpV4Config::new("eth1");
+        config
+            .set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1])
+            .unwrap()
+            .set_client_id(1, &[0x02, 0, 0, 0, 0, 1]);
+        let socket = MockDhcpV4Socket {
+            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 1]),
+        };
+
+        let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
         assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
     }

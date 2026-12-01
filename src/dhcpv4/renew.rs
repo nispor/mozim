@@ -105,6 +105,7 @@ impl DhcpV4Client {
         let dhcp_msg =
             DhcpV4Message::new_renew(self.xid, &self.config, lease, secs);
         let xid = self.xid;
+        let config = self.config.clone();
         let udp_socket = self.get_udp_socket_or_init().await?;
 
         log::debug!("Sending unicast DHCPREQUEST for renew");
@@ -112,7 +113,7 @@ impl DhcpV4Client {
         udp_socket.send(&dhcp_msg.to_dhcp_packet()?).await?;
         log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
         loop {
-            match udp_socket.recv_dhcp_reply(xid).await {
+            match udp_socket.recv_dhcp_reply(xid, &config).await {
                 Ok(Some(DhcpV4Reply::Ack(l))) => {
                     self.done(*l)?;
                     return Ok(());
