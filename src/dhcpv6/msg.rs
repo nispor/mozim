@@ -139,8 +139,11 @@ impl DhcpV6Message {
                 self.options
                     .insert(DhcpV6Option::IANA(DhcpV6OptionIaNa::new(
                         lease.iaid,
-                        lease.t1_sec,
-                        lease.t2_sec,
+                        // RFC 8415 section 21.4: in a message sent by a
+                        // client to a server, the T1 and T2 fields SHOULD
+                        // be set to 0.
+                        0,
+                        0,
                         DhcpV6OptionIaAddr::new(
                             lease.address,
                             lease.preferred_time_sec,
@@ -163,8 +166,11 @@ impl DhcpV6Message {
                 self.options
                     .insert(DhcpV6Option::IAPD(DhcpV6OptionIaPd::new(
                         lease.iaid,
-                        lease.t1_sec,
-                        lease.t2_sec,
+                        // RFC 8415 section 21.21: in a message sent by a
+                        // client to a server, the T1 and T2 fields SHOULD
+                        // be set to 0.
+                        0,
+                        0,
                         DhcpV6OptionIaPrefix::new(
                             lease.address,
                             lease.prefix_len,
@@ -208,7 +214,7 @@ impl DhcpV6Message {
 
 #[cfg(test)]
 mod test {
-    use std::time::Duration;
+    use std::{net::Ipv6Addr, time::Duration};
 
     use super::*;
     use crate::{DhcpV6DuidLinkLayerAddr, DhcpV6OptionCode};
@@ -248,5 +254,53 @@ mod test {
             msg.options.get_first(DhcpV6OptionCode::ElapsedTime),
             Some(&DhcpV6Option::ElapsedTime(u16::MAX))
         );
+    }
+
+    #[test]
+    fn test_load_lease_zeroes_t1_t2_in_client_messages() {
+        let mut lease = DhcpV6Lease::default();
+        lease.iaid = 7;
+        lease.t1_sec = 60;
+        lease.t2_sec = 90;
+        lease.address = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+        lease.preferred_time_sec = 120;
+        lease.valid_time_sec = 240;
+        lease.srv_duid = test_duid();
+
+        for ia_type in [
+            DhcpV6IaType::NonTemporaryAddresses,
+            DhcpV6IaType::PrefixDelegation,
+        ] {
+            lease.ia_type = Some(ia_type);
+            let mut msg = DhcpV6Message::new(
+                DhcpV6MessageType::Renew,
+                1,
+                &test_duid(),
+                &Instant::now(),
+            );
+            msg.load_lease(&lease);
+
+            match ia_type {
+                DhcpV6IaType::NonTemporaryAddresses => {
+                    match msg.options.get_first(DhcpV6OptionCode::IANA) {
+                        Some(DhcpV6Option::IANA(ia)) => {
+                            assert_eq!(ia.t1_sec, 0);
+                            assert_eq!(ia.t2_sec, 0);
+                        }
+                        other => panic!("unexpected IA_NA option: {other:?}"),
+                    }
+                }
+                DhcpV6IaType::PrefixDelegation => {
+                    match msg.options.get_first(DhcpV6OptionCode::IAPD) {
+                        Some(DhcpV6Option::IAPD(ia)) => {
+                            assert_eq!(ia.t1_sec, 0);
+                            assert_eq!(ia.t2_sec, 0);
+                        }
+                        other => panic!("unexpected IA_PD option: {other:?}"),
+                    }
+                }
+                _ => (),
+            }
+        }
     }
 }
