@@ -15,11 +15,11 @@ path = "src/lib.rs"
 libc = "0.2.132"
 log = "0.4.17"
 etherparse = "0.19.0"
-nix = { version = "0.30", features = ["time", "socket"] }
+nix = { version = "0.32", features = ["time", "socket"] }
 rtnetlink = { version = "0.23.0", default-features = false, features = [
     "tokio_socket",
 ], optional = true }
-tokio = { version = "1.19", features = ["macros", "rt", "net", "time"] }
+tokio = { version = "1.53.3", features = ["macros", "rt", "net", "time"] }
 
 [dependencies.futures-util]
 version = "0.3"
