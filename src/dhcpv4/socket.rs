@@ -22,8 +22,8 @@ use super::{
     proiscuous::enable_promiscuous_mode,
 };
 use crate::{
-    register_owned_fd, DhcpError, DhcpV4Config, DhcpV4Lease, ErrorKind,
-    ETH_ALEN,
+    register_owned_fd, DhcpError, DhcpV4Config, DhcpV4Lease, DhcpV4Option,
+    DhcpV4OptionCode, ErrorKind, ETH_ALEN,
 };
 
 const PACKET_HOST: u8 = 0; // a packet addressed to the local host
@@ -127,6 +127,18 @@ pub(crate) trait DhcpV4Socket {
     where
         Self: Sync,
     {
+        self.recv_dhcp_reply_from(xid, config, None)
+    }
+
+    fn recv_dhcp_reply_from(
+        &self,
+        xid: u32,
+        config: &DhcpV4Config,
+        server: Option<Ipv4Addr>,
+    ) -> impl Future<Output = Result<Option<DhcpV4Reply>, DhcpError>> + Send
+    where
+        Self: Sync,
+    {
         async move {
             let buffer: Vec<u8> = self.recv().await?;
             log::trace!("Received DHCP reply {buffer:?}");
@@ -165,6 +177,18 @@ pub(crate) trait DhcpV4Socket {
                      {reply_dhcp_msg:?}"
                 );
                 return Ok(None);
+            }
+            if let Some(server) = server {
+                if reply_dhcp_msg
+                    .options
+                    .get(DhcpV4OptionCode::ServerIdentifier)
+                    != Some(&DhcpV4Option::ServerIdentifier(server))
+                {
+                    log::debug!(
+                        "Dropping DHCP reply from an unexpected server"
+                    );
+                    return Ok(None);
+                }
             }
             match message_type {
                 DhcpV4MessageType::Ack => {
@@ -503,7 +527,6 @@ mod test {
     use std::future::Future;
 
     use super::*;
-    use crate::DhcpV4Option;
 
     struct MockDhcpV4Socket {
         packet: Vec<u8>,
@@ -560,6 +583,40 @@ mod test {
         let config = DhcpV4Config::new("eth1");
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
+        assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_from_expected_server() {
+        let xid = 0x1234_5678;
+        let server = Ipv4Addr::new(192, 0, 2, 1);
+        let mut msg = DhcpV4Message {
+            op: 2,
+            xid,
+            ..Default::default()
+        };
+        msg.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        msg.options.insert(DhcpV4Option::ServerIdentifier(server));
+        let socket = MockDhcpV4Socket {
+            packet: msg.to_dhcp_packet().unwrap(),
+        };
+        let config = DhcpV4Config::new("eth1");
+
+        let reply = socket
+            .recv_dhcp_reply_from(
+                xid,
+                &config,
+                Some(Ipv4Addr::new(192, 0, 2, 2)),
+            )
+            .await
+            .unwrap();
+        assert!(reply.is_none());
+
+        let reply = socket
+            .recv_dhcp_reply_from(xid, &config, Some(server))
+            .await
+            .unwrap();
         assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
     }
 

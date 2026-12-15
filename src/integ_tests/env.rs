@@ -315,6 +315,27 @@ pub(crate) fn set_client_nic_down() {
     run_cmd(&format!("ip link set {TEST_NIC_CLI} down"));
 }
 
+#[cfg(feature = "netlink")]
+pub(crate) fn add_proxy_neighbour() {
+    let status = Command::new("ip")
+        .args([
+            "-n",
+            TEST_DHCPD_NETNS,
+            "neigh",
+            "replace",
+            &TEST_PROXY_IP1.to_string(),
+            "lladdr",
+            TEST_PROXY_MAC1,
+            "nud",
+            "permanent",
+            "dev",
+            TEST_NIC_SRV,
+        ])
+        .status()
+        .expect("failed to install a neighbour entry for the proxied client");
+    assert!(status.success());
+}
+
 pub(crate) fn with_dhcp_env<T>(test: T)
 where
     T: FnOnce() + std::panic::UnwindSafe,
