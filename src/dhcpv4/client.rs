@@ -252,6 +252,15 @@ impl DhcpV4Client {
         dhcp_msg: &DhcpV4Message,
         lease: &DhcpV4Lease,
     ) -> Result<(), DhcpError> {
+        let packet = self.raw_unicast_packet(dhcp_msg, lease)?;
+        self.get_raw_socket_or_init().await?.send(&packet).await
+    }
+
+    pub(crate) fn raw_unicast_packet(
+        &self,
+        dhcp_msg: &DhcpV4Message,
+        lease: &DhcpV4Lease,
+    ) -> Result<Vec<u8>, DhcpError> {
         let srv_ip = if !lease.srv_id.is_unspecified() {
             lease.srv_id
         } else {
@@ -262,10 +271,7 @@ impl DhcpV4Client {
         } else {
             lease.srv_mac
         };
-        self.get_raw_socket_or_init()
-            .await?
-            .send(&dhcp_msg.to_eth_packet_unicast(lease, &dst_mac)?)
-            .await
+        dhcp_msg.to_eth_packet_unicast(lease, &dst_mac)
     }
 
     pub fn clean_up(&mut self) {

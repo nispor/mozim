@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
 
 use super::{
     socket::DhcpV4Reply, time::MIN_REBIND_RENEW_WAIT_TIME, DhcpV4Message,
     DhcpV4Socket,
 };
-use crate::{DhcpError, DhcpV4Client, DhcpV4State, ErrorKind};
+use crate::{DhcpError, DhcpV4Client, DhcpV4Config, DhcpV4State, ErrorKind};
 
 impl DhcpV4Client {
     // RFC 2131, section 4.4.5 Reacquisition and expiration
@@ -106,27 +106,43 @@ impl DhcpV4Client {
             DhcpV4Message::new_renew(self.xid, &self.config, lease, secs);
         let xid = self.xid;
         let config = self.config.clone();
-        let udp_socket = self.get_udp_socket_or_init().await?;
+        let reply = if config.is_proxy {
+            // The leased address belongs to the proxied client, so the
+            // proxy cannot bind a UDP socket to it on the host interface.
+            let packet = self.raw_unicast_packet(&dhcp_msg, lease)?;
+            let server =
+                (!lease.srv_id.is_unspecified()).then_some(lease.srv_id);
+            let socket = self.get_raw_socket_or_init().await?;
+            exchange_renewal(socket, &packet, xid, &config, server).await?
+        } else {
+            let packet = dhcp_msg.to_dhcp_packet()?;
+            let socket = self.get_udp_socket_or_init().await?;
+            exchange_renewal(socket, &packet, xid, &config, None).await?
+        };
 
-        log::debug!("Sending unicast DHCPREQUEST for renew");
+        match reply {
+            DhcpV4Reply::Ack(lease) => self.done(*lease)?,
+            DhcpV4Reply::Nak => self.restart_after_nak(),
+        }
+        Ok(())
+    }
+}
 
-        udp_socket.send(&dhcp_msg.to_dhcp_packet()?).await?;
-        log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
-        loop {
-            match udp_socket.recv_dhcp_reply(xid, &config).await {
-                Ok(Some(DhcpV4Reply::Ack(l))) => {
-                    self.done(*l)?;
-                    return Ok(());
-                }
-                Ok(Some(DhcpV4Reply::Nak)) => {
-                    self.restart_after_nak();
-                    return Ok(());
-                }
-                Ok(None) => (),
-                Err(e) => {
-                    log::info!("Ignoring invalid DHCP package: {e}");
-                }
-            };
+async fn exchange_renewal(
+    socket: &(impl DhcpV4Socket + Sync),
+    packet: &[u8],
+    xid: u32,
+    config: &DhcpV4Config,
+    server: Option<Ipv4Addr>,
+) -> Result<DhcpV4Reply, DhcpError> {
+    log::debug!("Sending unicast DHCPREQUEST for renew");
+    socket.send(packet).await?;
+    log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
+    loop {
+        match socket.recv_dhcp_reply_from(xid, config, server).await {
+            Ok(Some(reply)) => return Ok(reply),
+            Ok(None) => (),
+            Err(e) => log::info!("Ignoring invalid DHCP package: {e}"),
         }
     }
 }

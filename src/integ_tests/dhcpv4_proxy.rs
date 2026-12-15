@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use super::env::{
-    init_log, set_client_nic_down, with_dhcp_env, TEST_NIC_CLI, TEST_PROXY_IP1,
-    TEST_PROXY_MAC1,
+    add_proxy_neighbour, init_log, set_client_nic_down, with_dhcp_env,
+    TEST_NIC_CLI, TEST_PROXY_IP1, TEST_PROXY_MAC1,
 };
-use crate::{DhcpV4Client, DhcpV4Config, DhcpV4Lease, DhcpV4State};
+use crate::{DhcpTimer, DhcpV4Client, DhcpV4Config, DhcpV4Lease, DhcpV4State};
 
 #[test]
 fn test_dhcpv4_proxy() {
@@ -24,6 +24,49 @@ fn test_dhcpv4_proxy() {
         if let Some(lease) = lease {
             assert_eq!(lease.yiaddr, TEST_PROXY_IP1);
         }
+    })
+}
+
+#[test]
+fn test_dhcpv4_proxy_renews_without_local_address() {
+    init_log();
+    with_dhcp_env(|| {
+        // Simulate the downstream client's ARP entry without assigning
+        // its lease address to an interface in the proxy's namespace.
+        add_proxy_neighbour();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut config =
+                DhcpV4Config::new_proxy(TEST_NIC_CLI, TEST_PROXY_MAC1).unwrap();
+            config.set_timeout_sec(5);
+            let mut client = DhcpV4Client::init(config, None).await.unwrap();
+            let mut lease = loop {
+                if let DhcpV4State::Done(lease) = client.run().await.unwrap() {
+                    break lease;
+                }
+            };
+            assert_eq!(lease.yiaddr, TEST_PROXY_IP1);
+
+            for _ in 0..2 {
+                client.t1_timer =
+                    Some(DhcpTimer::new(Duration::from_millis(1)).unwrap());
+                assert!(matches!(
+                    client.run().await.unwrap(),
+                    DhcpV4State::Renewing
+                ));
+                let DhcpV4State::Done(renewed) = client.run().await.unwrap()
+                else {
+                    panic!("proxy did not complete unicast renewal");
+                };
+                assert_eq!(renewed.yiaddr, TEST_PROXY_IP1);
+                lease = renewed;
+            }
+            client.release(&lease).await.unwrap();
+        });
     })
 }
 
