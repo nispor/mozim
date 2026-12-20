@@ -24,9 +24,13 @@ pub struct DhcpV4Config {
     /// not target for interface MAC address).
     pub is_proxy: bool,
     pub(crate) request_opts: Vec<DhcpV4OptionCode>,
-    /// Timeout in seconds for getting/refreshing lease.
-    /// 0 means infinitely.
-    /// By default is wait infinitely.
+    /// Timeout in seconds for getting or refreshing a lease.
+    ///
+    /// A timeout during initial acquisition is terminal and is returned by
+    /// every subsequent `run()` call until the client is cleaned up. A
+    /// timeout while renewing, rebinding, or verifying a supplied lease via
+    /// INIT-REBOOT is transient and only fails the current call. 0 means wait
+    /// indefinitely, which is the default.
     pub timeout_sec: u32,
 }
 
@@ -176,9 +180,13 @@ impl DhcpV4Config {
         self
     }
 
-    /// Timeout in seconds for getting/refreshing lease.
-    /// 0 means infinitely.
-    /// By default is wait infinitely.
+    /// Timeout in seconds for getting or refreshing a lease.
+    ///
+    /// A timeout during initial acquisition is terminal and is returned by
+    /// every subsequent `run()` call until the client is cleaned up. A
+    /// timeout while renewing, rebinding, or verifying a supplied lease via
+    /// INIT-REBOOT is transient and only fails the current call. 0 means wait
+    /// indefinitely, which is the default.
     pub fn set_timeout_sec(&mut self, timeout_sec: u32) -> &mut Self {
         self.timeout_sec = timeout_sec;
         self

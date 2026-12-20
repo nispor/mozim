@@ -445,6 +445,11 @@ fn bind_raw_socket(
 }
 
 #[derive(Debug)]
+/// Connected UDP socket used for unicast DHCPv4 messages.
+///
+/// Connecting the socket limits delivery to datagrams whose source address
+/// and port match the DHCP server (`srv_id:67`). Replies from any other
+/// source are filtered by the kernel, unlike the raw rebinding socket.
 pub(crate) struct DhcpUdpV4Socket {
     socket: UdpSocket,
 }
@@ -455,6 +460,15 @@ impl DhcpUdpV4Socket {
         src_ip: Ipv4Addr,
         dst_ip: Ipv4Addr,
     ) -> Result<Self, DhcpError> {
+        if dst_ip.is_unspecified() {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "Cannot create unicast DHCPv4 socket on {iface_name} \
+                     without a server identifier"
+                ),
+            ));
+        }
         log::debug!(
             "Creating UDP socket from {src_ip}:{} to {dst_ip}:{}",
             CLIENT_PORT,
@@ -564,6 +578,19 @@ mod test {
             let iface_name_cstr = CString::new(iface_name).unwrap();
             assert_eq!(bind_socket_to_iface_optlen(&iface_name_cstr), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn test_udp_socket_rejects_unspecified_server_id() {
+        let err = DhcpUdpV4Socket::new(
+            "lo",
+            Ipv4Addr::new(192, 0, 2, 100),
+            Ipv4Addr::UNSPECIFIED,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidArgument);
     }
 
     #[tokio::test]

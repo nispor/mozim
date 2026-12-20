@@ -17,6 +17,10 @@ use crate::{
 ///  * `tokio::runtime::Builder::enable_time()`
 ///  * `tokio::runtime::Builder::enable_io()`
 ///
+/// Unicast lease renewal requires the leased address (`lease.yiaddr`) to be
+/// assigned to the interface. Rebinding does not have this requirement
+/// because it uses a raw socket for broadcast DHCPREQUEST messages.
+///
 /// Example code:
 /// ```no_run
 /// #[tokio::main(flavor = "current_thread")]
@@ -72,6 +76,12 @@ pub(crate) enum InitMode {
 }
 
 impl DhcpV4Client {
+    /// Create a DHCPv4 client.
+    ///
+    /// When a previously acquired `lease` is supplied, the client verifies it
+    /// through RFC 2131 INIT-REBOOT before using it. Unicast lease renewal
+    /// later requires `lease.yiaddr` to be assigned to the interface;
+    /// rebinding uses a raw broadcast socket and works without that address.
     pub async fn init(
         mut config: DhcpV4Config,
         lease: Option<DhcpV4Lease>,
@@ -92,20 +102,30 @@ impl DhcpV4Client {
             InitMode::Discover
         };
 
-        Ok(Self {
+        let mut cli = Self {
             config,
             lease,
             state: DhcpV4State::InitReboot,
             init_mode,
             ..Default::default()
-        })
+        };
+        if init_mode == InitMode::Reboot {
+            // Keep one transaction ID for all INIT-REBOOT retransmissions,
+            // including retries after a transient run() timeout.
+            cli.new_xid();
+        }
+        Ok(cli)
     }
 
     /// Please run this function in a loop so it could refresh the lease with
     /// DHCP server.
-    /// Return whenever state change or error.
-    /// Repeat run() after error will emit the same error again until
-    /// [DhcpV4Client::clean_up()] been invoked.
+    ///
+    /// Return whenever the state changes or an error occurs. Errors during
+    /// initial lease acquisition are terminal and are returned again by every
+    /// subsequent call until [`DhcpV4Client::clean_up()`] is invoked. A
+    /// timeout while renewing, rebinding, or verifying a supplied lease via
+    /// INIT-REBOOT is transient: it is returned only by the current call, and
+    /// the next call starts with a fresh timeout budget.
     pub async fn run(&mut self) -> Result<DhcpV4State, DhcpError> {
         if let Some(e) = self.error.as_ref() {
             log::error!(
@@ -116,18 +136,14 @@ impl DhcpV4Client {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             Err(e.clone())
         } else if !self.state.is_done() && self.config.timeout_sec != 0 {
+            // Classify the timeout before entering the exchange. The state
+            // machine may transition to a new phase just as the timer fires,
+            // but the timeout still belongs to the process which was running.
+            let refreshing = self.is_refreshing();
             let remains = self.get_timeout_remains()?;
             tokio::select! {
                 _ = tokio::time::sleep(remains) => {
-                    let e = DhcpError::new(
-                        ErrorKind::Timeout,
-                        format!(
-                            "Timeout on acquiring DHCPv4 lease on {}",
-                            self.config.iface_name
-                        )
-                    );
-                    self.error = Some(e.clone());
-                    Err(e)
+                    Err(self.handle_timeout(refreshing))
                 },
                 result = self.run_without_timeout() => {
                     result
@@ -136,6 +152,45 @@ impl DhcpV4Client {
         } else {
             self.run_without_timeout().await
         }
+    }
+
+    /// Create the timeout error for the DHCPv4 phase identified by
+    /// `refreshing`.
+    ///
+    /// Acquisition timeouts are terminal until `clean_up()`. Refresh
+    /// timeouts only fail the current `run()` call: they must not latch an
+    /// error or reuse an expired timeout timer, otherwise a transient server
+    /// outage would permanently disable a valid lease.
+    fn handle_timeout(&mut self, refreshing: bool) -> DhcpError {
+        let action = if refreshing {
+            "refreshing"
+        } else {
+            "acquiring"
+        };
+        let error = DhcpError::new(
+            ErrorKind::Timeout,
+            format!(
+                "Timeout on {action} DHCPv4 lease on {}",
+                self.config.iface_name
+            ),
+        );
+
+        if refreshing {
+            self.timeout_timer = None;
+        } else {
+            self.error = Some(error.clone());
+        }
+
+        error
+    }
+
+    /// Whether the client is refreshing a lease it already holds. This
+    /// includes verifying a supplied lease through INIT-REBOOT.
+    fn is_refreshing(&self) -> bool {
+        self.state.is_refreshing()
+            || (matches!(&self.state, DhcpV4State::InitReboot)
+                && self.init_mode == InitMode::Reboot
+                && self.lease.is_some())
     }
 
     fn get_timeout_remains(&mut self) -> Result<Duration, DhcpError> {
@@ -225,7 +280,10 @@ impl DhcpV4Client {
     ) -> Result<(), DhcpError> {
         let dhcp_msg =
             DhcpV4Message::new_release(self.new_xid(), &self.config, lease);
-        if self.config.is_proxy {
+        if self.config.is_proxy || lease.srv_id.is_unspecified() {
+            // DHCPRELEASE is unicast; without a server identifier there is
+            // no valid UDP destination, so use the raw path and let it
+            // resolve siaddr or report a clear error.
             self.send_release_raw(&dhcp_msg, lease).await?;
         } else {
             // Cannot create UDP socket when interface does not have DHCP IP
@@ -266,6 +324,16 @@ impl DhcpV4Client {
         } else {
             lease.siaddr
         };
+        if srv_ip.is_unspecified() {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "Cannot release DHCPv4 lease on {}: server identifier and \
+                     siaddr are both unspecified",
+                    self.config.iface_name
+                ),
+            ));
+        }
         let dst_mac = if lease.srv_mac == BROADCAST_MAC_ADDRESS {
             get_neighbour_mac(&self.config.iface_name, srv_ip)?
         } else {
@@ -301,8 +369,20 @@ impl DhcpV4Client {
         self.retry_count = 0;
     }
 
+    /// Enter REBINDING state and start a fresh broadcast exchange. The
+    /// renewal process start time is intentionally preserved so `secs`
+    /// continues from T1.
+    pub(crate) fn enter_rebinding(&mut self) {
+        self.new_xid();
+        self.retry_count = 0;
+        self.state = DhcpV4State::Rebinding;
+    }
+
     pub fn done(&mut self, lease: DhcpV4Lease) -> Result<(), DhcpError> {
         lease.validate()?;
+        // RFC 2131 section 4.4.5 starts lease timing when the DHCPREQUEST is
+        // sent. Mozim starts it when the DHCPACK is processed instead. The
+        // difference is one network round trip and is a known deviation.
         self.set_lease_timer(&lease)?;
         self.timeout_timer = None;
         self.raw_socket = None;
@@ -359,9 +439,17 @@ impl DhcpV4Client {
     async fn wait_t1_timer(&mut self) -> Result<(), DhcpError> {
         if let Some(t1_timer) = self.t1_timer.as_ref() {
             t1_timer.wait().await?;
+            // The lease is still valid and this starts a new refresh
+            // process. Never reuse an expired acquisition timer. Initialize
+            // the exchange state once here so transient refresh timeouts do
+            // not discard an outstanding exchange.
+            self.timeout_timer = None;
+            self.new_xid();
+            self.start_trans_timer();
             self.state = DhcpV4State::Renewing;
         } else {
             log::error!("BUG: wait_t1_timer() got no T1 timer: {self:?}");
+            self.timeout_timer = None;
             self.state = DhcpV4State::InitReboot;
         }
         Ok(())
@@ -370,7 +458,7 @@ impl DhcpV4Client {
 
 #[cfg(test)]
 mod test {
-    use std::time::Duration;
+    use std::{net::Ipv4Addr, time::Duration};
 
     use super::*;
 
@@ -416,6 +504,139 @@ mod test {
         assert!(cli.timeout_timer.is_some());
         cli.clean_up();
         assert!(cli.timeout_timer.is_none());
+    }
+
+    fn client_with_timeout(state: DhcpV4State) -> DhcpV4Client {
+        let mut config = DhcpV4Config::new("eth1");
+        config.set_timeout_sec(5);
+        DhcpV4Client {
+            config,
+            state,
+            timeout_timer: Some(
+                DhcpTimer::new(Duration::from_secs(5)).unwrap(),
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_refresh_timeout_is_transient() {
+        for state in [DhcpV4State::Renewing, DhcpV4State::Rebinding] {
+            let mut cli = client_with_timeout(state.clone());
+
+            let error = cli.handle_timeout(state.is_refreshing());
+
+            assert_eq!(error.kind(), ErrorKind::Timeout);
+            assert!(
+                error.msg().contains("refreshing"),
+                "unexpected refresh timeout message: {}",
+                error.msg()
+            );
+            assert!(cli.error.is_none(), "refresh timeout must not latch");
+            assert!(
+                cli.timeout_timer.is_none(),
+                "refresh timeout must reset the timer for the next call"
+            );
+            let fresh_timeout = cli.get_timeout_remains().unwrap();
+            assert!(
+                fresh_timeout > Duration::from_secs(4),
+                "next call must receive a fresh timeout budget, got \
+                 {fresh_timeout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_cached_lease_reboot_is_refreshing() {
+        let mut cli = DhcpV4Client::default();
+        assert!(!cli.is_refreshing(), "INIT acquisition is not refresh");
+
+        cli.lease = Some(DhcpV4Lease::default());
+        assert!(!cli.is_refreshing(), "Discover mode is not refresh");
+
+        cli.init_mode = InitMode::Reboot;
+        assert!(
+            cli.is_refreshing(),
+            "cached lease verification must be treated as refresh"
+        );
+
+        cli.lease = None;
+        assert!(
+            !cli.is_refreshing(),
+            "reboot without a cached lease is acquisition"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_refresh_timeout_preserves_exchange_state() {
+        let mut config = DhcpV4Config::new("mozim-nonexistent");
+        config.set_timeout_sec(5);
+        let mut lease = DhcpV4Lease::default();
+        lease.yiaddr = Ipv4Addr::new(192, 0, 2, 100);
+        lease.srv_id = Ipv4Addr::new(192, 0, 2, 1);
+        lease.t1_sec = 30;
+        lease.t2_sec = 60;
+        lease.lease_time_sec = 100;
+        let start = Instant::now() - Duration::from_secs(5);
+        let mut cli = DhcpV4Client {
+            config,
+            lease: Some(lease),
+            state: DhcpV4State::Renewing,
+            xid: 0x1234_5678,
+            trans_start_time: Some(start),
+            t2_timer: Some(DhcpTimer::new(Duration::from_secs(60)).unwrap()),
+            timeout_timer: Some(
+                DhcpTimer::new(Duration::from_millis(50)).unwrap(),
+            ),
+            ..Default::default()
+        };
+
+        let err = cli.run().await.unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::Timeout);
+        assert_eq!(cli.state, DhcpV4State::Renewing);
+        assert_eq!(cli.xid, 0x1234_5678);
+        assert_eq!(cli.trans_start_time, Some(start));
+        assert!(cli.error.is_none(), "refresh timeout must not latch");
+        assert!(cli.timeout_timer.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_release_without_server_address_fails_clearly() {
+        let mut cli = DhcpV4Client {
+            config: DhcpV4Config::new("eth1"),
+            ..Default::default()
+        };
+        let mut lease = DhcpV4Lease::default();
+        lease.yiaddr = Ipv4Addr::new(192, 0, 2, 100);
+
+        let err = cli.release(&lease).await.unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::InvalidArgument);
+        assert!(
+            err.msg().contains("server identifier"),
+            "unexpected error message: {}",
+            err.msg()
+        );
+    }
+
+    #[test]
+    fn test_acquisition_timeout_is_latched() {
+        for state in [DhcpV4State::InitReboot, DhcpV4State::Selecting] {
+            let mut cli = client_with_timeout(state.clone());
+
+            let error = cli.handle_timeout(state.is_refreshing());
+
+            assert_eq!(error.kind(), ErrorKind::Timeout);
+            assert!(
+                error.msg().contains("acquiring"),
+                "unexpected acquisition timeout message: {}",
+                error.msg()
+            );
+            let latched = cli.error.as_ref().expect("timeout must be latched");
+            assert_eq!(latched.kind(), ErrorKind::Timeout);
+            assert_eq!(latched.msg(), error.msg());
+        }
     }
 
     #[test]

@@ -41,4 +41,37 @@ impl DhcpV4State {
     pub fn is_done(&self) -> bool {
         matches!(self, DhcpV4State::Done(_))
     }
+
+    /// Whether this state represents an active lease refresh.
+    ///
+    /// Cached-lease verification via INIT-REBOOT is classified by
+    /// `DhcpV4Client::is_refreshing()` using the client's `lease` and
+    /// `init_mode`.
+    pub(crate) fn is_refreshing(&self) -> bool {
+        matches!(self, DhcpV4State::Renewing | DhcpV4State::Rebinding)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_timeout_classification_for_every_state() {
+        let states = [
+            (DhcpV4State::Done(Box::default()), false),
+            (DhcpV4State::InitReboot, false),
+            (DhcpV4State::Selecting, false),
+            (DhcpV4State::Renewing, true),
+            (DhcpV4State::Rebinding, true),
+        ];
+
+        for (state, expected) in states {
+            assert_eq!(
+                state.is_refreshing(),
+                expected,
+                "unexpected timeout classification for {state}"
+            );
+        }
+    }
 }
