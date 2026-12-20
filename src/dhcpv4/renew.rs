@@ -8,6 +8,17 @@ use super::{
 };
 use crate::{DhcpError, DhcpV4Client, DhcpV4Config, DhcpV4State, ErrorKind};
 
+fn renew_wait_time(remains: Duration) -> Duration {
+    if remains.is_zero() {
+        Duration::ZERO
+    } else {
+        std::cmp::min(
+            remains,
+            std::cmp::max(remains / 2, MIN_REBIND_RENEW_WAIT_TIME),
+        )
+    }
+}
+
 impl DhcpV4Client {
     // RFC 2131, section 4.4.5 Reacquisition and expiration
     //      In both RENEWING and REBINDING states, if the client receives no
@@ -23,38 +34,50 @@ impl DhcpV4Client {
     // Return `Duration::ZERO` if T2 expired.
     fn renew_max_wait_time(&self) -> Result<Duration, DhcpError> {
         if let Some(t2) = self.t2_timer.as_ref() {
-            let remains = t2.remains()?;
-            if remains.is_zero() {
-                Ok(Duration::ZERO)
-            } else {
-                Ok(std::cmp::min(
-                    remains,
-                    std::cmp::max(remains / 2, MIN_REBIND_RENEW_WAIT_TIME),
-                ))
-            }
+            Ok(renew_wait_time(t2.remains()?))
         } else {
             Err(DhcpError::new(
                 ErrorKind::Bug,
                 format!(
-                    "gen_renew_max_wait_time() invoked without T2 timer: \
-                     {self:?}"
+                    "renew_max_wait_time() invoked without T2 timer: {self:?}"
                 ),
             ))
         }
     }
 
+    /// Unicast renewal is impossible without a server identifier. Preserve
+    /// connectivity by using the broadcast rebinding path instead of
+    /// connecting a UDP socket to 0.0.0.0.
+    fn fallback_to_rebind_without_server_id(&mut self) -> bool {
+        let Some(lease) = self.lease.as_ref() else {
+            return false;
+        };
+        if !lease.srv_id.is_unspecified() {
+            return false;
+        }
+
+        log::warn!(
+            "Server identifier is unspecified (Option 54), skipping unicast \
+             renewal and entering rebinding state"
+        );
+        self.enter_rebinding();
+        true
+    }
+
     // Unicast DHCPREQUEST to DHCP server
     pub(crate) async fn renew(&mut self) -> Result<(), DhcpError> {
-        self.new_xid();
-        // A renewal is a new DHCP process; `secs` counts from its start.
-        self.start_trans_timer();
+        if self.fallback_to_rebind_without_server_id() {
+            return Ok(());
+        }
+
+        // The renewal exchange (xid and `secs` start) was initialized when
+        // entering Renewing, so transient `run()` timeouts reuse it.
         loop {
             let max_wait_time = self.renew_max_wait_time()?;
 
             if max_wait_time.is_zero() {
                 log::debug!("DHCP lease T2 expired, entering rebinding state");
-                self.state = DhcpV4State::Rebinding;
-                self.retry_count = 0;
+                self.enter_rebinding();
                 return Ok(());
             }
 
@@ -83,13 +106,17 @@ impl DhcpV4Client {
                          reply for DHCPREQUEST renew, retrying",
                         max_wait_time.as_secs(),
                     );
-                    self.retry_count += 1;
                 }
             }
         }
     }
 
     async fn _renew(&mut self) -> Result<(), DhcpError> {
+        // Defensive check for callers which enter the exchange directly.
+        if self.fallback_to_rebind_without_server_id() {
+            return Ok(());
+        }
+
         let secs = self.trans_elapsed_secs();
         let lease = match self.lease.as_ref() {
             Some(l) => l,
@@ -98,6 +125,7 @@ impl DhcpV4Client {
                     "BUG: Got empty lease but in DhcpV4State::Renewing, \
                      rollback to DhcpV4State::InitReboot"
                 );
+                self.timeout_timer = None;
                 self.state = DhcpV4State::InitReboot;
                 return Ok(());
             }
@@ -144,5 +172,68 @@ async fn exchange_renewal(
             Ok(None) => (),
             Err(e) => log::info!("Ignoring invalid DHCP package: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+    use crate::{DhcpTimer, DhcpV4Lease};
+
+    fn lease_with_server_id(srv_id: Ipv4Addr) -> DhcpV4Lease {
+        let mut lease = DhcpV4Lease::default();
+        lease.srv_id = srv_id;
+        lease.t1_sec = 30;
+        lease.t2_sec = 60;
+        lease.lease_time_sec = 100;
+        lease
+    }
+
+    #[test]
+    fn test_renew_max_wait_time_boundaries() {
+        assert_eq!(
+            renew_wait_time(Duration::from_secs(240)),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            renew_wait_time(Duration::from_secs(90)),
+            MIN_REBIND_RENEW_WAIT_TIME
+        );
+        assert_eq!(
+            renew_wait_time(Duration::from_secs(30)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(renew_wait_time(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn test_renew_t2_expiry_enters_rebinding() {
+        let mut cli = DhcpV4Client::default();
+        cli.lease = Some(lease_with_server_id(Ipv4Addr::new(192, 0, 2, 1)));
+        cli.state = DhcpV4State::Renewing;
+        cli.t2_timer = Some(DhcpTimer::new(Duration::ZERO).unwrap());
+
+        cli.renew().await.unwrap();
+
+        assert_eq!(cli.state, DhcpV4State::Rebinding);
+        assert_eq!(cli.retry_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_missing_server_id_skips_unicast_renew() {
+        let mut cli = DhcpV4Client::default();
+        cli.lease = Some(lease_with_server_id(Ipv4Addr::UNSPECIFIED));
+        cli.state = DhcpV4State::Renewing;
+        cli.t2_timer = Some(DhcpTimer::new(Duration::from_secs(30)).unwrap());
+
+        cli.renew().await.unwrap();
+
+        assert_eq!(cli.state, DhcpV4State::Rebinding);
+        assert!(
+            cli.udp_socket.is_none(),
+            "renewal must not create a UDP socket without a server ID"
+        );
     }
 }

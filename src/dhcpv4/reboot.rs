@@ -26,7 +26,8 @@ impl DhcpV4Client {
     // `REBOOT_MAX_RETRY_COUNT` retransmissions, we drop the cached lease and
     // restart the acquisition process from INIT state (DHCPDISCOVER).
     pub(crate) async fn reboot(&mut self) -> Result<(), DhcpError> {
-        self.new_xid();
+        // The INIT-REBOOT exchange id was allocated in init(), so
+        // retransmissions and transient `run()` timeouts keep it.
         loop {
             let max_wait_time = self.discovery_max_wait_time();
 
@@ -123,5 +124,23 @@ impl DhcpV4Client {
                 }
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_reboot_preserves_preallocated_xid() {
+        let mut cli = DhcpV4Client::default();
+        cli.init_mode = InitMode::Reboot;
+        cli.xid = 0x1234_5678;
+
+        cli.reboot().await.unwrap();
+
+        assert_eq!(cli.xid, 0x1234_5678);
+        assert_eq!(cli.init_mode, InitMode::Discover);
+        assert_eq!(cli.state, DhcpV4State::InitReboot);
     }
 }

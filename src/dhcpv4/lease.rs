@@ -256,7 +256,8 @@ impl DhcpV4Lease {
         if self.srv_id.is_unspecified() {
             log::warn!(
                 "Server identifier unspecified (Option 54). Check your DHCP \
-                 server, unicast renew will not work"
+                 server: unicast renewal is skipped and the client falls back \
+                 to broadcast rebinding"
             );
         }
         Ok(())

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use mozim::{DhcpV4Client, DhcpV4Config, DhcpV4State};
+use mozim::{DhcpV4Client, DhcpV4Config, DhcpV4State, ErrorKind};
 
 const TEST_NIC: &str = "dhcpcli";
 
@@ -13,9 +13,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.set_timeout_sec(300);
     let mut cli = DhcpV4Client::init(config, None).await.unwrap();
     let mut got_lease = None;
+    let mut refreshing = false;
 
     loop {
-        let state = cli.run().await?;
+        let state = match cli.run().await {
+            Ok(state) => state,
+            Err(e) if refreshing && e.kind() == ErrorKind::Timeout => {
+                println!("Transient DHCPv4 refresh timeout: {e}; retrying");
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        refreshing =
+            matches!(&state, DhcpV4State::Renewing | DhcpV4State::Rebinding);
         println!("DHCP state {state}");
         if let DhcpV4State::Done(lease) = state {
             println!("Got lease {lease:?}");

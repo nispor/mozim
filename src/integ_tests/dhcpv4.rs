@@ -183,32 +183,29 @@ fn test_dhcpv4_unicast_renew_uses_srv_id() {
             let state = cli.run().await.unwrap();
             assert_eq!(state, DhcpV4State::Renewing);
 
-            // Observe outcome, timeout is fine, but we should never get so
-            // Rebinding (rebinding happens when renew fails,
-            // rebinding will use broadcast again like
-            // the first discovery)
-            let _ = timeout(Duration::from_secs(4), async {
+            // The unicast DHCPREQUEST must be accepted and install a new
+            // lease. Rebinding would happen at T2 (85% of the lease time)
+            // if renewal via srv_id failed.
+            let renewed = timeout(Duration::from_secs(4), async {
                 loop {
-                    let state = cli.run().await.unwrap();
-
-                    match state {
-                        // Rebinding would happen on T2 = 85% lease time
+                    match cli.run().await.unwrap() {
+                        DhcpV4State::Done(lease) => break lease,
                         DhcpV4State::Rebinding => {
                             panic!(
                                 "entered Rebinding state – Renew via srv_id \
                                  failed"
                             );
                         }
-                        DhcpV4State::Renewing => {
-                            // still fine, keep polling
-                        }
-                        other => {
-                            log::debug!("Received unused dhcp state: {other:?}")
-                        }
+                        _ => (),
                     }
                 }
             })
-            .await;
+            .await
+            .expect("Timed out waiting for the renewed DHCPv4 lease");
+
+            assert_eq!(renewed.yiaddr, lease.yiaddr);
+            assert_eq!(renewed.srv_id, TEST_DHCP_SRV_ADDR);
+            cli.release(&renewed).await.unwrap();
         });
     });
 }
