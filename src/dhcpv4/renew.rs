@@ -3,7 +3,8 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use super::{
-    DhcpV4Message, DhcpV4Socket, socket::DhcpV4Reply,
+    DhcpV4Message, DhcpV4Socket,
+    socket::{DhcpV4Reply, recv_dhcp_reply_loop},
     time::MIN_REBIND_RENEW_WAIT_TIME,
 };
 use crate::{DhcpError, DhcpV4Client, DhcpV4Config, DhcpV4State, ErrorKind};
@@ -148,11 +149,7 @@ impl DhcpV4Client {
             exchange_renewal(socket, &packet, xid, &config, None).await?
         };
 
-        match reply {
-            DhcpV4Reply::Ack(lease) => self.done(*lease)?,
-            DhcpV4Reply::Nak => self.restart_after_nak(),
-        }
-        Ok(())
+        self.apply_dhcp_reply(reply)
     }
 }
 
@@ -166,13 +163,7 @@ async fn exchange_renewal(
     log::debug!("Sending unicast DHCPREQUEST for renew");
     socket.send(packet).await?;
     log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
-    loop {
-        match socket.recv_dhcp_reply_from(xid, config, server).await {
-            Ok(Some(reply)) => return Ok(reply),
-            Ok(None) => (),
-            Err(e) => log::info!("Ignoring invalid DHCP package: {e}"),
-        }
-    }
+    Ok(recv_dhcp_reply_loop(socket, xid, config, server).await)
 }
 
 #[cfg(test)]

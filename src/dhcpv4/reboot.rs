@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    DhcpV4Message, DhcpV4Socket, DhcpV4State, InitMode, socket::DhcpV4Reply,
+    DhcpV4Message, DhcpV4Socket, DhcpV4State, InitMode,
+    socket::{DhcpV4Reply, recv_dhcp_reply_loop},
 };
 use crate::{DhcpError, DhcpV4Client};
 
@@ -105,25 +106,11 @@ impl DhcpV4Client {
             .await?;
 
         log::debug!("Waiting DHCP server reply with DHCPACK or DHCPNAK");
-        // Make sure we wait all reply from DHCP server instead of
-        // failing on first DHCP invalid reply
-        loop {
-            match raw_socket.recv_dhcp_reply(xid, &config).await {
-                Ok(Some(DhcpV4Reply::Ack(l))) => {
-                    log::debug!("Cached lease confirmed by DHCP server");
-                    self.done(*l)?;
-                    return Ok(());
-                }
-                Ok(Some(DhcpV4Reply::Nak)) => {
-                    self.restart_after_nak();
-                    return Ok(());
-                }
-                Ok(None) => (),
-                Err(e) => {
-                    log::info!("Ignoring invalid DHCP package: {e}");
-                }
-            };
+        let reply = recv_dhcp_reply_loop(raw_socket, xid, &config, None).await;
+        if matches!(&reply, DhcpV4Reply::Ack(_)) {
+            log::debug!("Cached lease confirmed by DHCP server");
         }
+        self.apply_dhcp_reply(reply)
     }
 }
 

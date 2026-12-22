@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::{
-    DhcpV4Message, DhcpV4Socket, socket::DhcpV4Reply,
+    DhcpV4Message, DhcpV4Socket, socket::recv_dhcp_reply_loop,
     time::MIN_REBIND_RENEW_WAIT_TIME,
 };
 use crate::{DhcpError, DhcpV4Client, DhcpV4State, ErrorKind};
@@ -130,22 +130,8 @@ impl DhcpV4Client {
             .send(&dhcp_msg.to_eth_packet_broadcast()?)
             .await?;
         log::debug!("Waiting server reply with DHCPACK or DHCPNAK");
-        loop {
-            match raw_socket.recv_dhcp_reply(xid, &config).await {
-                Ok(Some(DhcpV4Reply::Ack(l))) => {
-                    self.done(*l)?;
-                    return Ok(());
-                }
-                Ok(Some(DhcpV4Reply::Nak)) => {
-                    self.restart_after_nak();
-                    return Ok(());
-                }
-                Ok(None) => (),
-                Err(e) => {
-                    log::info!("Ignoring invalid DHCP package: {e}");
-                }
-            };
-        }
+        let reply = recv_dhcp_reply_loop(raw_socket, xid, &config, None).await;
+        self.apply_dhcp_reply(reply)
     }
 }
 
