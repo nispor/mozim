@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, time::Instant};
 
 use tokio::time::{Duration, timeout};
 
 use super::env::{
     DhcpV4Sniffer, FOO1_HOSTNAME, FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID,
     TEST_CLS_DST, TEST_CLS_DST_LEN, TEST_CLS_RT_ADDR, TEST_DHCP_SRV_ADDR,
-    TEST_NIC_CLI, init_log, set_client_ip, start_dhcp_server, with_dhcp_env,
-    with_dhcp_env_no_server, with_udhcpd_env,
+    TEST_NIC_CLI, init_log, set_client_ip, start_dhcp_server, stop_udhcpd,
+    with_dhcp_env, with_dhcp_env_no_server, with_udhcpd_env,
+    with_udhcpd_env_lease,
 };
 use crate::{
     DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config, DhcpV4Lease,
-    DhcpV4MessageType, DhcpV4State, dhcpv4::InitMode,
+    DhcpV4MessageType, DhcpV4State, ErrorKind, dhcpv4::InitMode,
 };
 
 const FOO2_HOSTNAME: &str = "foo2";
@@ -206,6 +207,100 @@ fn test_dhcpv4_unicast_renew_uses_srv_id() {
             assert_eq!(renewed.yiaddr, lease.yiaddr);
             assert_eq!(renewed.srv_id, TEST_DHCP_SRV_ADDR);
             cli.release(&renewed).await.unwrap();
+        });
+    });
+}
+
+// A transient timeout while renewing must fail only the current `run()`
+// call: the lease and exchange state stay intact, and the next `run()`
+// call must start a fresh timeout budget instead of reusing the expired
+// timer or returning a latched error.
+#[test]
+fn test_dhcpv4_refresh_timeout_is_transient() {
+    init_log();
+    // A 16s lease gives T1 = 8s and T2 = 14s, leaving room for two 1s
+    // refresh timeouts between T1 and T2.
+    with_udhcpd_env_lease(16, || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let cfg = DhcpV4Config::new(TEST_NIC_CLI);
+            let mut cli = DhcpV4Client::init(cfg, None).await.unwrap();
+
+            let lease = loop {
+                if let DhcpV4State::Done(l) = cli.run().await.unwrap() {
+                    break l;
+                }
+            };
+            assert_eq!(lease.srv_id, TEST_DHCP_SRV_ADDR);
+            assert_eq!(lease.yiaddr, Ipv4Addr::new(192, 0, 2, 100));
+            set_client_ip(lease.yiaddr);
+
+            // The timeout applies to the upcoming renewal exchanges only;
+            // `run()` in Done state waits for T1 without a timeout.
+            cli.config.set_timeout_sec(1);
+
+            // Enter RENEWING when T1 expires.
+            assert_eq!(cli.run().await.unwrap(), DhcpV4State::Renewing);
+            let xid = cli.xid;
+
+            // Make the server unavailable before the renewal DHCPREQUEST
+            // is sent.
+            stop_udhcpd();
+
+            let started = Instant::now();
+            let err = cli.run().await.unwrap_err();
+            let first_elapsed = started.elapsed();
+
+            assert_eq!(err.kind(), ErrorKind::Timeout);
+            assert!(
+                err.msg().contains("refreshing"),
+                "unexpected timeout error: {}",
+                err.msg()
+            );
+            assert!(
+                first_elapsed >= Duration::from_millis(800),
+                "renewal timeout should wait the configured 1s budget, got \
+                 {first_elapsed:?}"
+            );
+            assert_eq!(cli.state, DhcpV4State::Renewing);
+            assert_eq!(cli.xid, xid);
+            assert!(cli.lease.is_some(), "lease must survive the timeout");
+            assert!(
+                cli.timeout_timer.is_none(),
+                "expired timeout timer must be discarded"
+            );
+
+            // The next run() call must get a fresh timeout budget: a stale
+            // timer would time out immediately, while a latched error
+            // would sleep 5s before returning it.
+            let started = Instant::now();
+            let err = cli.run().await.unwrap_err();
+            let second_elapsed = started.elapsed();
+
+            assert_eq!(err.kind(), ErrorKind::Timeout);
+            assert!(
+                err.msg().contains("refreshing"),
+                "unexpected timeout error: {}",
+                err.msg()
+            );
+            assert!(
+                second_elapsed >= Duration::from_millis(800),
+                "next run() must wait a fresh 1s timeout budget, got \
+                 {second_elapsed:?}"
+            );
+            assert!(
+                second_elapsed < Duration::from_secs(4),
+                "next run() must not sleep for a latched error, got \
+                 {second_elapsed:?}"
+            );
+            assert_eq!(cli.state, DhcpV4State::Renewing);
+            assert_eq!(cli.xid, xid);
+            assert!(cli.lease.is_some());
         });
     });
 }

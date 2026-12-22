@@ -181,7 +181,7 @@ fn stop_dhcp_server() {
 }
 
 #[cfg(feature = "netlink")]
-fn write_udhcpd_conf() {
+fn write_udhcpd_conf(lease_sec: u32) {
     std::fs::write(
         UDHCPD_CONF,
         format!(
@@ -196,7 +196,7 @@ option  dns    8.8.8.8
 
 lease_file  /tmp/mozim_test_udhcpd.leases
 pidfile     /tmp/mozim_test_udhcpd.pid
-opt lease   10
+opt lease   {lease_sec}
 no_ping
 "#
         ),
@@ -205,8 +205,8 @@ no_ping
 }
 
 #[cfg(feature = "netlink")]
-fn start_udhcpd() {
-    write_udhcpd_conf();
+fn start_udhcpd(lease_sec: u32) {
+    write_udhcpd_conf(lease_sec);
 
     Command::new("ip")
         .args([
@@ -226,7 +226,7 @@ fn start_udhcpd() {
 }
 
 #[cfg(feature = "netlink")]
-fn stop_udhcpd() {
+pub(crate) fn stop_udhcpd() {
     if !std::path::Path::new(UDHCPD_PID_FILE_PATH).exists() {
         log::warn!("PID file {UDHCPD_PID_FILE_PATH} does not exist");
         return;
@@ -244,8 +244,27 @@ fn stop_udhcpd() {
         .unwrap_or_else(|_| panic!("Invalid PID content {contents}"));
 
     run_cmd_ignore_failure(&format!("kill {pid}"));
-
     run_cmd_ignore_failure("killall udhcpd");
+
+    // Wait for udhcpd to actually exit so a stopped test server is
+    // guaranteed not to answer renewal requests.
+    let pid = pid as libc::pid_t;
+    let mut exited = false;
+    for _ in 0..50 {
+        let rc = unsafe { libc::kill(pid, 0) };
+        if rc == -1 && Errno::last() == Errno::ESRCH {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !exited {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_file(UDHCPD_PID_FILE_PATH);
 }
 
 fn run_cmd(cmd: &str) -> String {
@@ -381,11 +400,19 @@ pub(crate) fn with_udhcpd_env<T>(test: T)
 where
     T: FnOnce() + std::panic::UnwindSafe,
 {
+    with_udhcpd_env_lease(10, test);
+}
+
+#[cfg(feature = "netlink")]
+pub(crate) fn with_udhcpd_env_lease<T>(lease_sec: u32, test: T)
+where
+    T: FnOnce() + std::panic::UnwindSafe,
+{
     create_test_net_namespace();
     create_test_veth_nics();
 
     stop_udhcpd();
-    start_udhcpd();
+    start_udhcpd(lease_sec);
 
     let result = std::panic::catch_unwind(test);
 
