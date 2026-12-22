@@ -15,10 +15,6 @@
       acquire a short lease, make the server unavailable after T1, verify the
       timeout is returned without latching, then verify the next `run()` call
       starts a fresh timeout budget.
-- [ ] Refactor the duplicated DHCPREQUEST ACK/NAK receive loops used by
-      request, reboot, renew, and rebind into a shared helper. Keep discovery
-      and the different retry policies separate, and do not change reply
-      filtering or public API behavior.
 - [ ] Review the `siaddr` fallback used by `release()` and raw unicast packet
       generation. RFC 2131 defines `siaddr` as a next-server address, not a
       DHCP server identifier, so the fallback needs a separate compatibility

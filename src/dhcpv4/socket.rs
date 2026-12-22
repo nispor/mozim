@@ -216,6 +216,32 @@ pub(crate) trait DhcpV4Socket {
     }
 }
 
+/// Wait for a DHCPACK or DHCPNAK reply to the DHCPREQUEST carrying `xid`.
+///
+/// Packets rejected by `DhcpV4Socket::recv_dhcp_reply_from` and receive
+/// errors are ignored until a valid reply arrives, matching the behavior
+/// shared by request, reboot, renew, and rebind.
+pub(crate) async fn recv_dhcp_reply_loop(
+    socket: &(impl DhcpV4Socket + Sync),
+    xid: u32,
+    config: &DhcpV4Config,
+    server: Option<Ipv4Addr>,
+) -> DhcpV4Reply {
+    loop {
+        let received = match server {
+            Some(server) => {
+                socket.recv_dhcp_reply_from(xid, config, Some(server)).await
+            }
+            None => socket.recv_dhcp_reply(xid, config).await,
+        };
+        match received {
+            Ok(Some(reply)) => return reply,
+            Ok(None) => (),
+            Err(e) => log::info!("Ignoring invalid DHCP package: {e}"),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct DhcpRawSocket {
     fd: AsyncFd<OwnedFd>,
@@ -543,15 +569,30 @@ mod test {
     use super::*;
 
     struct MockDhcpV4Socket {
-        packet: Vec<u8>,
+        packets: std::sync::Mutex<std::collections::VecDeque<Vec<u8>>>,
+    }
+
+    impl MockDhcpV4Socket {
+        fn new(packets: Vec<Vec<u8>>) -> Self {
+            Self {
+                packets: std::sync::Mutex::new(packets.into()),
+            }
+        }
     }
 
     impl DhcpV4Socket for MockDhcpV4Socket {
         fn recv(
             &self,
         ) -> impl Future<Output = Result<Vec<u8>, DhcpError>> + Send {
-            let packet = self.packet.clone();
-            async move { Ok(packet) }
+            let packet = self.packets.lock().unwrap().pop_front();
+            async move {
+                packet.ok_or_else(|| {
+                    DhcpError::new(
+                        ErrorKind::IoError,
+                        "mock socket has no more packets".to_string(),
+                    )
+                })
+            }
         }
 
         async fn send(&self, _buffer: &[u8]) -> Result<(), DhcpError> {
@@ -605,9 +646,7 @@ mod test {
         };
         msg.options
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
-        let socket = MockDhcpV4Socket {
-            packet: msg.to_dhcp_packet().unwrap(),
-        };
+        let socket = MockDhcpV4Socket::new(vec![msg.to_dhcp_packet().unwrap()]);
 
         let config = DhcpV4Config::new("eth1");
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
@@ -627,9 +666,10 @@ mod test {
         msg.options
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
         msg.options.insert(DhcpV4Option::ServerIdentifier(server));
-        let socket = MockDhcpV4Socket {
-            packet: msg.to_dhcp_packet().unwrap(),
-        };
+        let packet = msg.to_dhcp_packet().unwrap();
+        // The same packet is consumed twice: first dropped as coming from
+        // an unexpected server, then accepted from the expected server.
+        let socket = MockDhcpV4Socket::new(vec![packet.clone(), packet]);
         let config = DhcpV4Config::new("eth1");
 
         let reply = socket
@@ -666,9 +706,10 @@ mod test {
         let xid = 0x1234_5678;
         let mut config = DhcpV4Config::new("eth1");
         config.set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1]).unwrap();
-        let socket = MockDhcpV4Socket {
-            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 2]),
-        };
+        let socket = MockDhcpV4Socket::new(vec![nak_for_client(
+            xid,
+            &[0x02, 0, 0, 0, 0, 2],
+        )]);
 
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
@@ -680,9 +721,10 @@ mod test {
         let xid = 0x1234_5678;
         let mut config = DhcpV4Config::new("eth1");
         config.set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1]).unwrap();
-        let socket = MockDhcpV4Socket {
-            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 1]),
-        };
+        let socket = MockDhcpV4Socket::new(vec![nak_for_client(
+            xid,
+            &[0x02, 0, 0, 0, 0, 1],
+        )]);
 
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
@@ -708,9 +750,7 @@ mod test {
         ]));
         msg.options
             .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
-        let socket = MockDhcpV4Socket {
-            packet: msg.to_dhcp_packet().unwrap(),
-        };
+        let socket = MockDhcpV4Socket::new(vec![msg.to_dhcp_packet().unwrap()]);
 
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
@@ -725,12 +765,100 @@ mod test {
             .set_iface_mac_raw(&[0x02, 0, 0, 0, 0, 1])
             .unwrap()
             .set_client_id(1, &[0x02, 0, 0, 0, 0, 1]);
-        let socket = MockDhcpV4Socket {
-            packet: nak_for_client(xid, &[0x02, 0, 0, 0, 0, 1]),
-        };
+        let socket = MockDhcpV4Socket::new(vec![nak_for_client(
+            xid,
+            &[0x02, 0, 0, 0, 0, 1],
+        )]);
 
         let reply = socket.recv_dhcp_reply(xid, &config).await.unwrap();
 
         assert!(matches!(reply, Some(DhcpV4Reply::Nak)));
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_loop_skips_filtered_packets() {
+        let xid = 0x1234_5678;
+        let server = Ipv4Addr::new(192, 0, 2, 1);
+
+        let mut other_xid = DhcpV4Message {
+            op: 2,
+            xid: xid + 1,
+            ..Default::default()
+        };
+        other_xid
+            .options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        other_xid
+            .options
+            .insert(DhcpV4Option::ServerIdentifier(server));
+
+        let mut other_server = DhcpV4Message {
+            op: 2,
+            xid,
+            ..Default::default()
+        };
+        other_server
+            .options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        other_server.options.insert(DhcpV4Option::ServerIdentifier(
+            Ipv4Addr::new(192, 0, 2, 2),
+        ));
+
+        let mut expected = DhcpV4Message {
+            op: 2,
+            xid,
+            ..Default::default()
+        };
+        expected
+            .options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Nack));
+        expected
+            .options
+            .insert(DhcpV4Option::ServerIdentifier(server));
+
+        let socket = MockDhcpV4Socket::new(vec![
+            other_xid.to_dhcp_packet().unwrap(),
+            other_server.to_dhcp_packet().unwrap(),
+            expected.to_dhcp_packet().unwrap(),
+        ]);
+        let config = DhcpV4Config::new("eth1");
+
+        let reply =
+            recv_dhcp_reply_loop(&socket, xid, &config, Some(server)).await;
+
+        assert!(matches!(reply, DhcpV4Reply::Nak));
+        assert!(
+            socket.packets.lock().unwrap().is_empty(),
+            "loop must consume ignored packets and stop at the valid reply"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_recv_dhcp_reply_loop_returns_ack() {
+        let xid = 0x1234_5678;
+        let mut ack = DhcpV4Message {
+            op: 2,
+            xid,
+            yiaddr: Ipv4Addr::new(192, 0, 2, 100),
+            ..Default::default()
+        };
+        ack.options
+            .insert(DhcpV4Option::MessageType(DhcpV4MessageType::Ack));
+        ack.options.insert(DhcpV4Option::IpAddressLeaseTime(100));
+        ack.options
+            .insert(DhcpV4Option::ServerIdentifier(Ipv4Addr::new(
+                192, 0, 2, 1,
+            )));
+        let socket = MockDhcpV4Socket::new(vec![ack.to_dhcp_packet().unwrap()]);
+        let config = DhcpV4Config::new("eth1");
+
+        let reply = recv_dhcp_reply_loop(&socket, xid, &config, None).await;
+
+        match reply {
+            DhcpV4Reply::Ack(lease) => {
+                assert_eq!(lease.yiaddr, Ipv4Addr::new(192, 0, 2, 100));
+            }
+            DhcpV4Reply::Nak => panic!("expected DHCPACK, got DHCPNAK"),
+        }
     }
 }

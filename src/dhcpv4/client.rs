@@ -4,7 +4,10 @@ use std::time::{Duration, Instant};
 
 use super::{
     DhcpV4Message,
-    socket::{DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Socket, get_neighbour_mac},
+    socket::{
+        DhcpRawSocket, DhcpUdpV4Socket, DhcpV4Reply, DhcpV4Socket,
+        get_neighbour_mac,
+    },
 };
 use crate::{
     DhcpError, DhcpTimer, DhcpV4Config, DhcpV4Lease, DhcpV4State, ErrorKind,
@@ -357,6 +360,20 @@ impl DhcpV4Client {
         self.discovery_secs = None;
         self.retry_count = 0;
         self.error = None;
+    }
+
+    /// Apply a DHCPACK or DHCPNAK reply received for a DHCPREQUEST.
+    pub(crate) fn apply_dhcp_reply(
+        &mut self,
+        reply: DhcpV4Reply,
+    ) -> Result<(), DhcpError> {
+        match reply {
+            DhcpV4Reply::Ack(lease) => self.done(*lease),
+            DhcpV4Reply::Nak => {
+                self.restart_after_nak();
+                Ok(())
+            }
+        }
     }
 
     /// RFC 2131 section 4.4.5: a DHCPNAK invalidates the client's
@@ -842,6 +859,26 @@ mod test {
         assert_eq!(cli.state, DhcpV4State::InitReboot);
         assert_eq!(cli.init_mode, InitMode::Discover);
         assert_eq!(cli.lease, None);
+    }
+
+    #[test]
+    fn test_apply_dhcp_reply_ack_and_nak() {
+        let mut lease = DhcpV4Lease::default();
+        lease.t1_sec = 30;
+        lease.t2_sec = 60;
+        lease.lease_time_sec = 100;
+        lease.srv_id = Ipv4Addr::new(192, 0, 2, 1);
+        let mut cli = DhcpV4Client::default();
+
+        cli.apply_dhcp_reply(DhcpV4Reply::Ack(Box::new(lease.clone())))
+            .unwrap();
+        assert_eq!(cli.lease, Some(lease));
+        assert!(matches!(cli.state, DhcpV4State::Done(_)));
+
+        cli.apply_dhcp_reply(DhcpV4Reply::Nak).unwrap();
+        assert_eq!(cli.state, DhcpV4State::InitReboot);
+        assert_eq!(cli.init_mode, InitMode::Discover);
+        assert!(cli.lease.is_none());
     }
 
     #[test]
