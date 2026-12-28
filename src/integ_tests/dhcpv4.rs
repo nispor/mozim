@@ -7,16 +7,19 @@ use tokio::time::{Duration, timeout};
 use super::env::{
     DhcpV4Sniffer, FOO1_HOSTNAME, FOO1_STATIC_IP_HOSTNAME_AS_CLIENT_ID,
     TEST_CLS_DST, TEST_CLS_DST_LEN, TEST_CLS_RT_ADDR, TEST_DHCP_SRV_ADDR,
-    TEST_NIC_CLI, init_log, set_client_ip, start_dhcp_server, stop_udhcpd,
-    with_dhcp_env, with_dhcp_env_no_server, with_udhcpd_env,
-    with_udhcpd_env_lease,
+    TEST_NIC_CLI, TEST_NIC_SRV, init_log, set_client_ip, start_dhcp_server,
+    stop_udhcpd, with_dhcp_env, with_dhcp_env_no_server, with_mozim_server_env,
+    with_udhcpd_env, with_udhcpd_env_lease,
 };
 use crate::{
     DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config, DhcpV4Lease,
-    DhcpV4MessageType, DhcpV4State, ErrorKind, dhcpv4::InitMode,
+    DhcpV4MessageType, DhcpV4Option, DhcpV4Server, DhcpV4ServerConfig,
+    DhcpV4State, ErrorKind, dhcpv4::InitMode,
 };
 
 const FOO2_HOSTNAME: &str = "foo2";
+const TEST_MOZIM_POOL_START: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 100);
+const TEST_MOZIM_POOL_END: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 102);
 
 /// RFC 2131 section 3.1:
 ///     To help ensure that any BOOTP relay agents forward the DHCPREQUEST
@@ -403,6 +406,364 @@ fn test_dhcpv4_reboot_falls_back_on_invalid_lease() {
             cli.release(&lease).await.unwrap();
         });
     })
+}
+
+fn mozim_server_config(lease_time_sec: u32) -> DhcpV4ServerConfig {
+    let mut config = DhcpV4ServerConfig::new(TEST_NIC_SRV);
+    config
+        .set_server_ip(TEST_DHCP_SRV_ADDR)
+        .set_subnet_mask(Ipv4Addr::new(255, 255, 255, 0))
+        .set_lease_range(TEST_MOZIM_POOL_START, TEST_MOZIM_POOL_END)
+        .set_lease_time_sec(lease_time_sec)
+        .set_routers(&[TEST_DHCP_SRV_ADDR])
+        .set_dns_servers(&[
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(1, 1, 1, 1),
+        ])
+        .set_domain_name("example.com")
+        .set_domain_search(&["example.com", "internal.example.com"])
+        .set_ntp_servers(&[TEST_DHCP_SRV_ADDR])
+        .set_interface_mtu(1492)
+        .add_option(DhcpV4Option::ClasslessStaticRoute(vec![
+            DhcpV4ClasslessRoute {
+                destination: TEST_CLS_DST,
+                prefix_length: TEST_CLS_DST_LEN,
+                router: TEST_CLS_RT_ADDR,
+            },
+        ]));
+    config
+}
+
+async fn spawn_mozim_server(
+    config: DhcpV4ServerConfig,
+) -> tokio::task::JoinHandle<()> {
+    let mut server = DhcpV4Server::init(config).await.unwrap();
+    tokio::spawn(async move {
+        if let Err(e) = server.run().await {
+            log::error!("Mozim DHCPv4 server exited with error: {e}");
+        }
+    })
+}
+
+async fn acquire_lease_with_timeout(config: DhcpV4Config) -> DhcpV4Lease {
+    timeout(Duration::from_secs(10), acquire_lease(config))
+        .await
+        .expect("Timed out acquiring DHCPv4 lease")
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_lease_and_options() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let server_task = spawn_mozim_server(mozim_server_config(60)).await;
+
+            let mut config = DhcpV4Config::new(TEST_NIC_CLI);
+            config.set_host_name("mozim-client");
+            config.use_host_name_as_client_id();
+            let mut cli = DhcpV4Client::init(config, None).await.unwrap();
+            let lease = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli.run().await.unwrap() {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out acquiring lease from mozim server");
+
+            assert_eq!(lease.srv_id, TEST_DHCP_SRV_ADDR);
+            assert!(lease.yiaddr >= TEST_MOZIM_POOL_START);
+            assert!(lease.yiaddr <= TEST_MOZIM_POOL_END);
+            assert_eq!(lease.lease_time_sec, 60);
+            assert_eq!(lease.t1_sec, 30);
+            assert_eq!(lease.t2_sec, 52);
+            assert_eq!(lease.subnet_mask, Ipv4Addr::new(255, 255, 255, 0));
+            assert_eq!(
+                lease.broadcast_addr,
+                Some(Ipv4Addr::new(192, 0, 2, 255))
+            );
+            assert_eq!(lease.gateways, Some(vec![TEST_DHCP_SRV_ADDR]));
+            assert_eq!(
+                lease.dns_srvs,
+                Some(vec![
+                    Ipv4Addr::new(8, 8, 8, 8),
+                    Ipv4Addr::new(1, 1, 1, 1),
+                ])
+            );
+            assert_eq!(lease.domain_name.as_deref(), Some("example.com"));
+            assert_eq!(
+                lease.domain_search,
+                Some(vec![
+                    "example.com".to_string(),
+                    "internal.example.com".to_string(),
+                ])
+            );
+            assert_eq!(lease.ntp_srvs, Some(vec![TEST_DHCP_SRV_ADDR]));
+            assert_eq!(lease.mtu, Some(1492));
+            assert_eq!(
+                lease.classless_routes,
+                Some(vec![DhcpV4ClasslessRoute {
+                    destination: TEST_CLS_DST,
+                    prefix_length: TEST_CLS_DST_LEN,
+                    router: TEST_CLS_RT_ADDR,
+                }])
+            );
+            assert_eq!(lease.host_name.as_deref(), Some("mozim-client"));
+
+            cli.release(&lease).await.unwrap();
+            server_task.abort();
+        });
+    });
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_unicast_renew() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let server_task = spawn_mozim_server(mozim_server_config(4)).await;
+
+            let mut config = DhcpV4Config::new(TEST_NIC_CLI);
+            config.set_host_name(FOO1_HOSTNAME);
+            config.use_host_name_as_client_id();
+            let mut cli = DhcpV4Client::init(config, None).await.unwrap();
+            let lease = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli.run().await.unwrap() {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out acquiring lease from mozim server");
+            assert_eq!(lease.srv_id, TEST_DHCP_SRV_ADDR);
+            set_client_ip(lease.yiaddr);
+
+            let state = timeout(Duration::from_secs(5), cli.run())
+                .await
+                .expect("Timed out waiting for T1")
+                .unwrap();
+            assert_eq!(state, DhcpV4State::Renewing);
+
+            let renewed = timeout(Duration::from_secs(5), async {
+                loop {
+                    match cli.run().await.unwrap() {
+                        DhcpV4State::Done(lease) => break lease,
+                        DhcpV4State::Rebinding => {
+                            panic!(
+                                "entered Rebinding state: unicast renew \
+                                 against mozim server failed"
+                            );
+                        }
+                        _ => (),
+                    }
+                }
+            })
+            .await
+            .expect("Timed out waiting for renewed lease");
+            assert_eq!(renewed.yiaddr, lease.yiaddr);
+            assert_eq!(renewed.srv_id, TEST_DHCP_SRV_ADDR);
+            cli.release(&renewed).await.unwrap();
+            server_task.abort();
+        });
+    });
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_broadcast_rebind() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let server_task = spawn_mozim_server(mozim_server_config(4)).await;
+
+            let mut config = DhcpV4Config::new(TEST_NIC_CLI);
+            config.set_host_name(FOO1_HOSTNAME);
+            config.use_host_name_as_client_id();
+            let mut cli = DhcpV4Client::init(config, None).await.unwrap();
+            let lease = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli.run().await.unwrap() {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out acquiring lease from mozim server");
+
+            // Deliberately do not assign the leased address to the client
+            // interface, so unicast renewal cannot bind its UDP socket and
+            // the client has to fall back to broadcast rebinding.
+            let state = timeout(Duration::from_secs(5), cli.run())
+                .await
+                .expect("Timed out waiting for T1")
+                .unwrap();
+            assert_eq!(state, DhcpV4State::Renewing);
+
+            let mut saw_rebinding = false;
+            let rebound = timeout(Duration::from_secs(8), async {
+                loop {
+                    match cli.run().await.unwrap() {
+                        DhcpV4State::Renewing => (),
+                        DhcpV4State::Rebinding => saw_rebinding = true,
+                        DhcpV4State::Done(lease) => {
+                            assert!(saw_rebinding);
+                            break lease;
+                        }
+                        state => panic!("unexpected DHCPv4 state {state}"),
+                    }
+                }
+            })
+            .await
+            .expect("Timed out waiting for rebound lease");
+            assert_eq!(rebound.yiaddr, lease.yiaddr);
+            assert_eq!(rebound.srv_id, TEST_DHCP_SRV_ADDR);
+            cli.release(&rebound).await.unwrap();
+            server_task.abort();
+        });
+    });
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_reboot_confirms_valid_lease() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let server_task = spawn_mozim_server(mozim_server_config(60)).await;
+
+            let mut config = DhcpV4Config::new(TEST_NIC_CLI);
+            config.set_host_name(FOO1_HOSTNAME);
+            config.use_host_name_as_client_id();
+            let lease = acquire_lease_with_timeout(config.clone()).await;
+
+            let mut cli = DhcpV4Client::init(config, Some(lease.clone()))
+                .await
+                .unwrap();
+            assert_eq!(cli.init_mode, InitMode::Reboot);
+            let confirmed = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli.run().await.unwrap() {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out verifying cached lease against mozim server");
+            assert_eq!(confirmed.yiaddr, lease.yiaddr);
+            cli.release(&confirmed).await.unwrap();
+            server_task.abort();
+        });
+    });
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_reboot_falls_back_on_invalid_lease() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let server_task = spawn_mozim_server(mozim_server_config(60)).await;
+
+            let mut config = DhcpV4Config::new(TEST_NIC_CLI);
+            config.set_host_name(FOO1_HOSTNAME);
+            config.use_host_name_as_client_id();
+            let mut stale_lease =
+                acquire_lease_with_timeout(config.clone()).await;
+            stale_lease.yiaddr = Ipv4Addr::new(198, 51, 100, 50);
+
+            let mut cli = DhcpV4Client::init(config, Some(stale_lease.clone()))
+                .await
+                .unwrap();
+            assert_eq!(cli.init_mode, InitMode::Reboot);
+            let lease = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli.run().await.unwrap() {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out falling back to DHCPDISCOVER after DHCPNAK");
+            assert_ne!(lease.yiaddr, stale_lease.yiaddr);
+            assert!(lease.yiaddr >= TEST_MOZIM_POOL_START);
+            assert!(lease.yiaddr <= TEST_MOZIM_POOL_END);
+            cli.release(&lease).await.unwrap();
+            server_task.abort();
+        });
+    });
+}
+
+#[test]
+fn test_dhcpv4_mozim_server_release_frees_address() {
+    init_log();
+    with_mozim_server_env(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .enable_io()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut server_config = mozim_server_config(60);
+            server_config
+                .set_lease_range(TEST_MOZIM_POOL_START, TEST_MOZIM_POOL_START);
+            let server_task = spawn_mozim_server(server_config).await;
+
+            let mut config_a = DhcpV4Config::new(TEST_NIC_CLI);
+            config_a.set_host_name("client-a");
+            config_a.use_host_name_as_client_id();
+            let mut cli_a = DhcpV4Client::init(config_a, None).await.unwrap();
+            let lease_a = timeout(Duration::from_secs(10), async {
+                loop {
+                    if let DhcpV4State::Done(lease) = cli_a.run().await.unwrap()
+                    {
+                        break lease;
+                    }
+                }
+            })
+            .await
+            .expect("Timed out acquiring lease from mozim server");
+            cli_a.release(&lease_a).await.unwrap();
+            // Give the server time to process the fire-and-forget release.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+
+            let mut config_b = DhcpV4Config::new(TEST_NIC_CLI);
+            config_b.set_host_name("client-b");
+            config_b.use_host_name_as_client_id();
+            let lease_b = acquire_lease_with_timeout(config_b).await;
+            assert_eq!(lease_b.yiaddr, lease_a.yiaddr);
+            server_task.abort();
+        });
+    });
 }
 
 // Acquire a DHCP lease through the normal DHCPDISCOVER/DHCPREQUEST flow.

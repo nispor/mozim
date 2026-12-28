@@ -17,7 +17,7 @@ use nix::{
 use tokio::{io::unix::AsyncFd, net::UdpSocket};
 
 use super::{
-    bpf::apply_dhcp_bpf,
+    bpf::{apply_dhcp_bpf, apply_dhcp_bpf_for_port},
     msg::{DhcpV4Message, DhcpV4MessageType},
     proiscuous::enable_promiscuous_mode,
 };
@@ -267,6 +267,28 @@ impl DhcpRawSocket {
         }
 
         log::debug!("Raw socket created {}", fd.as_raw_fd());
+        Ok(DhcpRawSocket {
+            fd: register_owned_fd(fd)?,
+        })
+    }
+
+    /// Create a raw socket receiving DHCPv4 requests sent to the server
+    /// port (67) on `iface_index`.
+    pub(crate) fn new_server(
+        iface_index: u32,
+        src_mac: &[u8; ETH_ALEN],
+    ) -> Result<Self, DhcpError> {
+        let iface_index = iface_index as libc::c_int;
+        let fd = create_raw_eth_socket()?;
+
+        apply_dhcp_bpf_for_port(
+            fd.as_raw_fd(),
+            super::bpf::DHCPV4_SERVER_PORT,
+        )?;
+
+        bind_raw_socket(fd.as_raw_fd(), libc::ETH_P_ALL, iface_index, src_mac)?;
+
+        log::debug!("Server raw socket created {}", fd.as_raw_fd());
         Ok(DhcpRawSocket {
             fd: register_owned_fd(fd)?,
         })

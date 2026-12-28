@@ -12,19 +12,21 @@ mod rebind;
 mod reboot;
 mod renew;
 mod request;
+mod server;
 mod socket;
 mod state;
 mod time;
 
 pub use self::{
     client::DhcpV4Client,
-    config::DhcpV4Config,
+    config::{DhcpV4Config, DhcpV4ServerConfig},
     lease::DhcpV4Lease,
     msg::DhcpV4MessageType,
     option::{
         DhcpV4ClasslessRoute, DhcpV4Option, DhcpV4OptionCode,
         DhcpV4OptionUnknown,
     },
+    server::DhcpV4Server,
     state::DhcpV4State,
 };
 pub(crate) use self::{

@@ -1,7 +1,7 @@
 [package]
 name = "mozim"
 version = "0.3.4"
-description = "DHCP Client Library"
+description = "DHCP Client and Server Library"
 license = "Apache-2.0"
 repository = "https://github.com/nispor/mozim"
 edition = "2024"

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{DhcpError, DhcpV4OptionCode, ETH_ALEN, ErrorKind, mac::parse_mac};
+use std::net::Ipv4Addr;
+
+use crate::{
+    DhcpError, DhcpV4Option, DhcpV4OptionCode, ETH_ALEN, ErrorKind,
+    mac::parse_mac,
+};
 
 // https://www.iana.org/assignments/arp-parameters/arp-parameters.xhtml#arp-parameters-2
 const ARP_HW_TYPE_ETHERNET: u8 = 1;
@@ -276,6 +281,275 @@ impl DhcpV4Config {
             }
         }
         self
+    }
+}
+
+/// Configuration of the DHCPv4 server.
+///
+/// The server serves IPv4 addresses from the inclusive range
+/// [`Self::range_start`]..=[`Self::range_end`]. All addresses in that range
+/// must belong to [`Self::server_ip`]'s subnet as defined by
+/// [`Self::subnet_mask`].
+#[derive(Debug, PartialEq, Clone)]
+pub struct DhcpV4ServerConfig {
+    /// Interface to run the DHCP server on.
+    pub iface_name: String,
+    /// Interface index, resolved through netlink when zero.
+    pub iface_index: u32,
+    /// MAC address of the server interface, resolved through netlink when
+    /// unset.
+    pub(crate) src_mac: Option<[u8; ETH_ALEN]>,
+    /// IPv4 address of the server. It is also advertised as the DHCP
+    /// server identifier option (54).
+    pub server_ip: Ipv4Addr,
+    /// Subnet mask advertised via option 1.
+    pub subnet_mask: Ipv4Addr,
+    /// First address of the dynamic allocation pool (inclusive).
+    pub range_start: Ipv4Addr,
+    /// Last address of the dynamic allocation pool (inclusive).
+    pub range_end: Ipv4Addr,
+    /// Broadcast address advertised via option 28. When `None`, the
+    /// directed broadcast address of `server_ip`/`subnet_mask` is used.
+    pub broadcast_addr: Option<Ipv4Addr>,
+    /// Lease time in seconds.
+    pub lease_time_sec: u32,
+    /// Renewal time (T1) in seconds. When `None`, half of the lease time is
+    /// used.
+    pub t1_sec: Option<u32>,
+    /// Rebinding time (T2) in seconds. When `None`, 7/8 of the lease time is
+    /// used.
+    pub t2_sec: Option<u32>,
+    /// Default routers advertised via option 3.
+    pub routers: Vec<Ipv4Addr>,
+    /// DNS servers advertised via option 6.
+    pub dns_servers: Vec<Ipv4Addr>,
+    /// Domain name advertised via option 15.
+    pub domain_name: Option<String>,
+    /// Domain search list advertised via option 119.
+    pub domain_search: Vec<String>,
+    /// NTP servers advertised via option 42.
+    pub ntp_servers: Vec<Ipv4Addr>,
+    /// Interface MTU advertised via option 26.
+    pub interface_mtu: Option<u16>,
+    /// Additional options included in server replies.
+    ///
+    /// These are inserted before the mandatory message type, server
+    /// identifier and lease time options, so they cannot override those.
+    pub extra_options: Vec<DhcpV4Option>,
+}
+
+impl Default for DhcpV4ServerConfig {
+    fn default() -> Self {
+        Self {
+            iface_name: String::new(),
+            iface_index: 0,
+            src_mac: None,
+            server_ip: Ipv4Addr::UNSPECIFIED,
+            subnet_mask: Ipv4Addr::new(255, 255, 255, 0),
+            range_start: Ipv4Addr::UNSPECIFIED,
+            range_end: Ipv4Addr::UNSPECIFIED,
+            broadcast_addr: None,
+            lease_time_sec: 3600,
+            t1_sec: None,
+            t2_sec: None,
+            routers: Vec::new(),
+            dns_servers: Vec::new(),
+            domain_name: None,
+            domain_search: Vec::new(),
+            ntp_servers: Vec::new(),
+            interface_mtu: None,
+            extra_options: Vec::new(),
+        }
+    }
+}
+
+impl DhcpV4ServerConfig {
+    pub fn new(iface_name: &str) -> Self {
+        Self {
+            iface_name: iface_name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn set_iface_index(&mut self, index: u32) -> &mut Self {
+        self.iface_index = index;
+        self
+    }
+
+    pub fn set_iface_mac(&mut self, mac: &str) -> Result<&mut Self, DhcpError> {
+        let src_mac = parse_mac(mac)?;
+        self.set_iface_mac_raw(&src_mac)
+    }
+
+    pub fn set_iface_mac_raw(
+        &mut self,
+        mac: &[u8],
+    ) -> Result<&mut Self, DhcpError> {
+        if mac.len() != ETH_ALEN {
+            return Err(DhcpError::new(
+                ErrorKind::InvalidArgument,
+                format!("Only support ethernet MAC address({ETH_ALEN} bytes)"),
+            ));
+        }
+        let mut src_mac = [0u8; ETH_ALEN];
+        src_mac.copy_from_slice(&mac[..ETH_ALEN]);
+        self.src_mac = Some(src_mac);
+        Ok(self)
+    }
+
+    pub(crate) fn need_resolve(&self) -> bool {
+        self.iface_index == 0 || self.src_mac.is_none()
+    }
+
+    #[cfg(feature = "netlink")]
+    pub(crate) async fn resolve(&mut self) -> Result<(), DhcpError> {
+        let (iface_index, src_mac) =
+            crate::netlink::get_iface_index_mac(&self.iface_name).await?;
+        if self.iface_index == 0 {
+            self.iface_index = iface_index;
+        }
+        if self.src_mac.is_none() {
+            if src_mac.len() != ETH_ALEN {
+                return Err(DhcpError::new(
+                    ErrorKind::NotSupported,
+                    format!(
+                        "Interface {} is holding MAC address {:?} which is \
+                         not supported yet, only support MAC with {} u8",
+                        self.iface_name, src_mac, ETH_ALEN,
+                    ),
+                ));
+            }
+            let mut tmp_src_mac = [0u8; ETH_ALEN];
+            tmp_src_mac.copy_from_slice(&src_mac[..ETH_ALEN]);
+            self.src_mac = Some(tmp_src_mac);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "netlink"))]
+    pub(crate) async fn resolve(&mut self) -> Result<(), DhcpError> {
+        Err(DhcpError::new(
+            ErrorKind::InvalidArgument,
+            format!(
+                "Feature `netlink` not enabled, cannot resolve interface {} \
+                 index and mac address, please set them manually",
+                self.iface_name,
+            ),
+        ))
+    }
+
+    /// Set the server IPv4 address.
+    pub fn set_server_ip(&mut self, ip: Ipv4Addr) -> &mut Self {
+        self.server_ip = ip;
+        self
+    }
+
+    pub fn set_subnet_mask(&mut self, mask: Ipv4Addr) -> &mut Self {
+        self.subnet_mask = mask;
+        self
+    }
+
+    /// Set the inclusive dynamic allocation pool.
+    pub fn set_lease_range(
+        &mut self,
+        start: Ipv4Addr,
+        end: Ipv4Addr,
+    ) -> &mut Self {
+        self.range_start = start;
+        self.range_end = end;
+        self
+    }
+
+    pub fn set_broadcast_addr(&mut self, addr: Ipv4Addr) -> &mut Self {
+        self.broadcast_addr = Some(addr);
+        self
+    }
+
+    pub fn set_lease_time_sec(&mut self, lease_time_sec: u32) -> &mut Self {
+        self.lease_time_sec = lease_time_sec;
+        self
+    }
+
+    /// Set the renewal time (T1). `0` is not a valid renewal time and is
+    /// rejected by [`crate::DhcpV4Server::init()`].
+    pub fn set_t1_sec(&mut self, t1_sec: u32) -> &mut Self {
+        self.t1_sec = Some(t1_sec);
+        self
+    }
+
+    /// Set the rebinding time (T2). `0` is not a valid rebinding time and is
+    /// rejected by [`crate::DhcpV4Server::init()`].
+    pub fn set_t2_sec(&mut self, t2_sec: u32) -> &mut Self {
+        self.t2_sec = Some(t2_sec);
+        self
+    }
+
+    pub fn set_routers(&mut self, routers: &[Ipv4Addr]) -> &mut Self {
+        self.routers = routers.to_vec();
+        self
+    }
+
+    pub fn add_router(&mut self, router: Ipv4Addr) -> &mut Self {
+        self.routers.push(router);
+        self
+    }
+
+    pub fn set_dns_servers(&mut self, servers: &[Ipv4Addr]) -> &mut Self {
+        self.dns_servers = servers.to_vec();
+        self
+    }
+
+    pub fn add_dns_server(&mut self, server: Ipv4Addr) -> &mut Self {
+        self.dns_servers.push(server);
+        self
+    }
+
+    pub fn set_domain_name(&mut self, domain_name: &str) -> &mut Self {
+        self.domain_name = Some(domain_name.to_string());
+        self
+    }
+
+    pub fn set_domain_search(&mut self, names: &[&str]) -> &mut Self {
+        self.domain_search =
+            names.iter().map(|name| (*name).to_string()).collect();
+        self
+    }
+
+    pub fn set_ntp_servers(&mut self, servers: &[Ipv4Addr]) -> &mut Self {
+        self.ntp_servers = servers.to_vec();
+        self
+    }
+
+    pub fn add_ntp_server(&mut self, server: Ipv4Addr) -> &mut Self {
+        self.ntp_servers.push(server);
+        self
+    }
+
+    pub fn set_interface_mtu(&mut self, mtu: u16) -> &mut Self {
+        self.interface_mtu = Some(mtu);
+        self
+    }
+
+    pub fn add_option(&mut self, option: DhcpV4Option) -> &mut Self {
+        self.extra_options.push(option);
+        self
+    }
+
+    pub(crate) fn effective_t1_sec(&self) -> u32 {
+        self.t1_sec.unwrap_or(self.lease_time_sec / 2)
+    }
+
+    pub(crate) fn effective_t2_sec(&self) -> u32 {
+        self.t2_sec.unwrap_or_else(|| {
+            ((u64::from(self.lease_time_sec) * 7) / 8) as u32
+        })
+    }
+
+    pub(crate) fn effective_broadcast_addr(&self) -> Ipv4Addr {
+        if let Some(addr) = self.broadcast_addr {
+            return addr;
+        }
+        Ipv4Addr::from(u32::from(self.server_ip) | !u32::from(self.subnet_mask))
     }
 }
 
