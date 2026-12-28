@@ -353,6 +353,30 @@ impl DhcpV4Message {
         Ok(buf.data)
     }
 
+    /// Build an Ethernet frame carrying this DHCP server reply to a directly
+    /// attached client.
+    ///
+    /// The server uses a raw socket, so it has to provide the Ethernet and
+    /// IPv4 headers itself.
+    pub(crate) fn to_eth_packet_server(
+        &self,
+        src_mac: &[u8],
+        dst_mac: &[u8],
+        src_ip: Ipv4Addr,
+        dst_ip: Ipv4Addr,
+    ) -> Result<Vec<u8>, DhcpError> {
+        let packet = self.to_dhcp_packet()?;
+        gen_eth_packet(
+            src_mac,
+            dst_mac,
+            &src_ip,
+            &dst_ip,
+            SERVER_PORT,
+            CLIENT_PORT,
+            &packet,
+        )
+    }
+
     fn new(xid: u32, config: &DhcpV4Config) -> Self {
         let mut ret = Self {
             xid,
@@ -469,6 +493,26 @@ impl DhcpV4Message {
         Self::new_renew(xid, config, lease, secs)
     }
 
+    /// Build an empty BOOTREPLY matching the client request header fields
+    /// required by RFC 2131 Table 3.
+    pub(crate) fn new_server_reply(request: &Self) -> Self {
+        Self {
+            op: BOOTREPLY,
+            htype: request.htype,
+            hlen: request.hlen,
+            hops: 0,
+            xid: request.xid,
+            secs: 0,
+            flags: request.flags,
+            ciaddr: Ipv4Addr::UNSPECIFIED,
+            yiaddr: Ipv4Addr::UNSPECIFIED,
+            siaddr: Ipv4Addr::UNSPECIFIED,
+            giaddr: request.giaddr,
+            chaddr: request.chaddr,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn new_release(
         xid: u32,
         config: &DhcpV4Config,
@@ -509,6 +553,11 @@ impl DhcpV4Message {
     /// message sent from a DHCP server to a client (RFC 2131 section 3).
     pub(crate) fn is_bootreply(&self) -> bool {
         self.op == BOOTREPLY
+    }
+
+    /// Whether this message is a BOOTREQUEST sent by a DHCP client.
+    pub(crate) fn is_bootrequest(&self) -> bool {
+        self.op == BOOTREQUEST
     }
     /// Whether this server reply is addressed to the configured client.
     ///

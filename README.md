@@ -1,4 +1,6 @@
-# Mozim -- DHCP Client Library
+# Mozim -- DHCP Client and Server Library
+
+## DHCPv4 client
 
 Example code:
 
@@ -36,6 +38,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("DHCPv4 on {TEST_NIC} enter {state}");
         }
     }
+}
+```
+
+## DHCPv4 server
+
+```rust
+use std::net::Ipv4Addr;
+
+use mozim::{DhcpV4Server, DhcpV4ServerConfig};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = DhcpV4ServerConfig::new("eth1");
+    config
+        .set_server_ip(Ipv4Addr::new(192, 0, 2, 1))
+        .set_subnet_mask(Ipv4Addr::new(255, 255, 255, 0))
+        .set_lease_range(
+            Ipv4Addr::new(192, 0, 2, 100),
+            Ipv4Addr::new(192, 0, 2, 150),
+        )
+        .set_lease_time_sec(3600);
+    let mut server = DhcpV4Server::init(config).await?;
+    server.run().await?;
+    Ok(())
 }
 ```
 

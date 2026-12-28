@@ -39,7 +39,9 @@ const TEST_NIC_CLI_MAC: &str = "00:23:45:67:89:1a";
 pub(crate) const TEST_NIC_CLI_MAC_RAW: [u8; ETH_ALEN] =
     [0x00, 0x23, 0x45, 0x67, 0x89, 0x1a];
 pub(crate) const TEST_PROXY_MAC1: &str = "00:11:22:33:44:55";
-const TEST_NIC_SRV: &str = "dhcpsrv";
+pub(crate) const TEST_NIC_SRV: &str = "dhcpsrv";
+#[cfg(feature = "netlink")]
+const TEST_NIC_SRV_MAC: &str = "00:23:45:67:89:1b";
 
 const TEST_DHCP_SRV_IP: &str = "192.0.2.1";
 #[cfg(feature = "netlink")]
@@ -94,6 +96,44 @@ fn create_test_veth_nics() {
 
 fn remove_test_veth_nics() {
     run_cmd_ignore_failure(&format!("ip link del {TEST_NIC_CLI}"));
+}
+
+#[cfg(feature = "netlink")]
+fn create_test_veth_nics_same_netns() {
+    run_cmd(&format!(
+        "ip link add {TEST_NIC_CLI} address {TEST_NIC_CLI_MAC} type veth peer \
+         name {TEST_NIC_SRV}"
+    ));
+    run_cmd(&format!(
+        "ip link set {TEST_NIC_SRV} address {TEST_NIC_SRV_MAC}"
+    ));
+    run_cmd(&format!("ip link set {TEST_NIC_CLI} up"));
+    run_cmd(&format!("ip link set {TEST_NIC_SRV} up"));
+    // The mozim server uses a raw socket and does not need its advertised IP
+    // assigned to the server veth. Install a permanent neighbour entry so
+    // the client kernel can transmit unicast renewal requests on the veth
+    // instead of routing to the server IP locally.
+    run_cmd(&format!(
+        "ip neigh replace {TEST_DHCP_SRV_IP} lladdr {TEST_NIC_SRV_MAC} nud \
+         permanent dev {TEST_NIC_CLI}"
+    ));
+}
+
+/// Create the veth pair with both ends in the current network namespace so
+/// a mozim DHCPv4 server and a mozim DHCPv4 client can run in the same test
+/// process.
+#[cfg(feature = "netlink")]
+pub(crate) fn with_mozim_server_env<T>(test: T)
+where
+    T: FnOnce() + std::panic::UnwindSafe,
+{
+    remove_test_veth_nics();
+    create_test_veth_nics_same_netns();
+
+    let result = std::panic::catch_unwind(test);
+
+    remove_test_veth_nics();
+    assert!(result.is_ok());
 }
 
 pub(crate) fn start_dhcp_server() {

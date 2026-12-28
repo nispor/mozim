@@ -22,7 +22,7 @@ pub use crate::{
     dhcpv4::{
         DhcpV4ClasslessRoute, DhcpV4Client, DhcpV4Config, DhcpV4Lease,
         DhcpV4MessageType, DhcpV4Option, DhcpV4OptionCode, DhcpV4OptionUnknown,
-        DhcpV4State,
+        DhcpV4Server, DhcpV4ServerConfig, DhcpV4State,
     },
     dhcpv6::{
         DhcpV6Client, DhcpV6Config, DhcpV6Duid, DhcpV6DuidEnterpriseNumber,

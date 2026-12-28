@@ -26,7 +26,8 @@ const BPF_RET: u16 = 0x06;
 const ETHERTYPE_IP: u32 = 0x0800;
 const IPPROTO_UDP: u32 = 17;
 
-const DHCPV4_DST_PORT: u32 = 68;
+pub(crate) const DHCPV4_CLIENT_PORT: u32 = 68;
+pub(crate) const DHCPV4_SERVER_PORT: u32 = 67;
 const ETHER_TYPE_POS: u32 = 12;
 const IP_PROTO_POS: u32 = 23;
 const IP_FRAGMENT_POS: u32 = 20;
@@ -57,22 +58,39 @@ const BPF_FILTER_RAW: [(u16, u8, u8, u32); DHCP_BPF_LEN as usize] = [
         0,
         ETHER_HEADER_LEN + DST_PORT_IN_IP_POS,
     ),
-    // Check whether destination port is DHCPV4_DST_PORT
-    (BPF_JMP | BPF_JEQ | BPF_K, 0, 1, DHCPV4_DST_PORT),
+    // Check whether destination port is DHCPV4_CLIENT_PORT
+    (BPF_JMP | BPF_JEQ | BPF_K, 0, 1, DHCPV4_CLIENT_PORT),
     // Accept this package
     (BPF_RET, 0, 0, u32::MAX),
     // Drop this package
     (BPF_RET, 0, 0, 0x00000000),
 ];
 
+fn dhcp_bpf_filter(
+    dst_port: u32,
+) -> [(u16, u8, u8, u32); DHCP_BPF_LEN as usize] {
+    let mut filter = BPF_FILTER_RAW;
+    // The destination port comparison is the ninth instruction.
+    filter[8].3 = dst_port;
+    filter
+}
+
 pub(crate) fn apply_dhcp_bpf(fd: libc::c_int) -> Result<(), DhcpError> {
+    apply_dhcp_bpf_for_port(fd, DHCPV4_CLIENT_PORT)
+}
+
+pub(crate) fn apply_dhcp_bpf_for_port(
+    fd: libc::c_int,
+    dst_port: u32,
+) -> Result<(), DhcpError> {
+    let filter = dhcp_bpf_filter(dst_port);
     let mut raw_filters = [libc::sock_filter {
         code: 0,
         jt: 0,
         jf: 0,
         k: 0,
     }; DHCP_BPF_LEN as usize];
-    for (i, (code, jt, jf, k)) in BPF_FILTER_RAW.iter().enumerate() {
+    for (i, (code, jt, jf, k)) in filter.iter().enumerate() {
         raw_filters[i].code = *code;
         raw_filters[i].jt = *jt;
         raw_filters[i].jf = *jf;
@@ -198,6 +216,18 @@ mod test {
     #[test]
     fn test_filter_accepts_udp_dhcp_packet() {
         assert_eq!(run_filter(&BPF_FILTER_RAW, &dhcp_frame([0, 0])), u32::MAX);
+    }
+
+    #[test]
+    fn test_filter_for_server_port_accepts_request_frame() {
+        let filter = dhcp_bpf_filter(DHCPV4_SERVER_PORT);
+        let mut frame = dhcp_frame([0, 0]);
+        frame[36..38].copy_from_slice(&[0x00, 0x43]);
+        assert_eq!(run_filter(&filter, &frame), u32::MAX);
+
+        // A reply addressed to the client port must be rejected.
+        let client_frame = dhcp_frame([0, 0]);
+        assert_eq!(run_filter(&filter, &client_frame), 0);
     }
 
     #[test]
