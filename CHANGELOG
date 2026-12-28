@@ -1,4 +1,63 @@
 # Changelog
+## [0.3.5] - 2026-12-28
+### Breaking changes
+ - Bump MSRV to Rust 1.85, switch to edition 2024, require `tokio` 1.53.3,
+   upgrade `nix` to 0.32, and use `futures-util` only when `netlink` is
+   enabled. (2c0444b, bf757cd, d95a0a8)
+ - dhcpv4/dhcpv6: option codes and status codes now compare, order, and hash
+   by numeric protocol value, and DUIDs compare by encoded bytes, instead of
+   enum variant. (f6ea511, 282c7be, 3bf3bd6)
+ - Classify I/O failures as `ErrorKind::IoError` and invalid MAC, string,
+   and address inputs as `ErrorKind::InvalidArgument`. (9cdab68, 6e8079c)
+
+### New features
+ - dhcpv4: add DHCPv4 server support with `DhcpV4Server` and
+   `DhcpV4ServerConfig`. (8e2e27b)
+ - dhcpv6: add caller-managed DUID persistence API via
+   `DhcpV6Duid::new_random()`, `to_bytes()`, and `from_bytes()`. (ae1e0b8)
+ - dhcpv6: request and honor SOL_MAX_RT and expose it as
+   `DhcpV6Lease::sol_max_rt`. (fb75589, f31c893)
+
+### Bug fixes
+ - dhcpv4: restart from INIT on DHCPNAK. (e4352f8)
+ - dhcpv4: fill the `secs` header field per RFC 2131. (28539d2)
+ - dhcpv4: use a fresh transaction ID for each exchange. (59bf589)
+ - dhcpv4: use `ciaddr` as source for rebind broadcasts. (a9d9dbc)
+ - dhcpv4: unicast to the server identifier address. (53c77ff)
+ - dhcpv4: omit lease identity options when renewing. (570ed48)
+ - dhcpv4: omit invalid client identifier and empty parameter request list
+   options. (3bb04ae, f9567d2)
+ - dhcpv4: cap one-octet option lengths and split long option values on
+   emit per RFC 3396. (c094058, 80354ee)
+ - dhcpv4: reject malformed fixed-length and address-list options. (5500bd8,
+   72ff13c)
+ - dhcpv4: verify BOOTREPLY op and client identity in server replies.
+   (92efbcb, e1336f1)
+ - dhcpv4/dhcpv6: preserve requested option order without sorting. (a052eb4)
+ - dhcpv4: renew proxied leases over the raw socket. (bfde501)
+ - dhcpv4: fix refresh timeout and missing server identifier handling.
+   (f9cf958)
+ - dhcpv4: unicast the raw DHCPRELEASE fallback. (88ee29c)
+ - dhcpv4: preserve host-name client ID snapshots. (5dbae5f)
+ - dhcpv4: reset retry count in `clean_up()`. (c3b9b92)
+ - dhcpv4: shorten the DHCPDISCOVER delay to 1-200 ms. (20bfe1f)
+ - dhcpv6: validate cached leases before renewing, including remaining
+   lifetimes and IA type. (3e602db, 245b74d)
+ - dhcpv6: match the requested IAID and IA type and discard only an IA with
+   T1 greater than T2. (c35d540, c0d14d5)
+ - dhcpv6: retransmit Release and wait for the Reply. (88468d2)
+ - dhcpv6: use fresh transaction IDs for Release and each Solicit exchange.
+   (cc62964, 1fe0ee9)
+ - dhcpv6: zero T1/T2 in client IA options. (a0271f3)
+ - dhcpv6: ignore unknown IA sub-options. (bf83182)
+ - dhcpv6: reject malformed fixed-length options and too-short status code
+   options. (e3ccef9, 3b6b0bd)
+ - dhcpv6: filter forbidden option codes from ORO. (7a7a160)
+ - dhcpv6: preserve subsecond retransmit backoff. (c9729a6)
+ - dhcpv6: validate configured DUID length and initialize DUID without
+   netlink resolution. (72ea85b, d2b601e)
+ - dhcpv6: reject an invalid prefix-length hint. (7dbfc3f)
+
 ## [0.3.4] - 2026-11-04
 ### Breaking changes
  - N/A
@@ -18,28 +77,6 @@
  - dhcpv6: fix dead code warnings in test environment. (28eb40b)
  - dhcpv6: expose DNS servers in lease. (37e33af)
  - dhcpv6: validate identifiers in Advertise/Reply. (fb34687)
-
-
-## [Unreleased]
-### Breaking changes
- - N/A
-
-### New features
- - dhcpv6: support choosing the IAID via `DhcpV6Config::set_iaid()`.
- - dhcpv4: expose the `sname` and `file` header fields as string and raw
-   bytes in `DhcpV4Lease`.
-
-### Bug fixes
- - dhcpv6: set the Elapsed Time option of the first Solicit message to
-   0 as required by RFC 8415 section 21.9, the random initial
-   SOL_MAX_DELAY wait was counted as elapsed time.
- - dhcpv4: support Option Overload (option 52) and concatenate split
-   options per RFC 3396.
- - dhcpv4: fix option parsing desync on malformed option data.
- - dhcpv6: reject delegated prefix length over 128.
- - dhcpv6: fix IAID being re-randomized for every Solicit and client
-   restart which made the DHCPv6 server hand out a new address instead of
-   renewing the existing lease.
 
 ## [0.3.3] - 2026-08-30
 ### Breaking changes
