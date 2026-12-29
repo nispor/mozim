@@ -17,6 +17,7 @@ jobs:
         include:
           - rust_target: "i686-unknown-linux-gnu"
           - rust_target: "x86_64-unknown-linux-gnu"
+          - rust_target: "x86_64-unknown-linux-musl"
           - rust_target: "loongarch64-unknown-linux-gnu"
 
     steps:

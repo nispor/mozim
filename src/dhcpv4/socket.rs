@@ -408,7 +408,7 @@ pub(crate) fn get_neighbour_mac(
         };
     }
 
-    let rc = unsafe { libc::ioctl(fd, libc::SIOCGARP, &mut req) };
+    let rc = unsafe { libc::ioctl(fd, libc::SIOCGARP as _, &mut req) };
     let errno = Errno::last();
     unsafe {
         libc::close(fd);
